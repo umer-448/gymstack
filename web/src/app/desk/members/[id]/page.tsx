@@ -1,0 +1,106 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { api, Row } from "@/lib/api";
+
+export default function MemberDetailPage() {
+  const params = useParams<{ id: string }>();
+  const [member, setMember] = useState<Row | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    const json = await api(`/members/${params.id}`);
+    setMember(json.data);
+  }, [params.id]);
+
+  useEffect(() => {
+    load().catch((caught) => setError(caught.message));
+  }, [load]);
+
+  async function action(path: string, body?: Row) {
+    setError("");
+    try {
+      await api(path, { method: "POST", body: body ? JSON.stringify(body) : undefined });
+      await load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Action failed");
+    }
+  }
+
+  async function collect(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    await action("/fees", {
+      member_id: Number(params.id),
+      package_id: member?.package?.id,
+      amount: form.get("amount") ? Number(form.get("amount")) : undefined,
+      payment_mode: form.get("payment_mode"),
+      note: form.get("note"),
+      period_month: Number(form.get("month")),
+      period_year: Number(form.get("year")),
+    });
+  }
+
+  if (!member) return <p>{error || "Loading member…"}</p>;
+
+  return (
+    <div>
+      <div className="top">
+        <div>
+          <p className="muted">{member.membership_no}</p>
+          <h1>{member.name}</h1>
+        </div>
+        <div className="row">
+          <span className={member.is_locked ? "pill bad" : "pill good"}>{member.is_locked ? "Door locked" : "Door open"}</span>
+          <span className="pill">{member.status}</span>
+          <span className="pill">{member.is_synced ? "Synced" : "Not on device"}</span>
+        </div>
+      </div>
+      {error ? <p className="error">{error}</p> : null}
+      <div className="split">
+        <section className="panel">
+          <p>Phone {member.phone} · Due {member.due_date || "—"} · Package {member.package?.name || "—"}</p>
+          <p>Fingerprint {member.bio_fingerprint ? "enrolled on device" : "not enrolled"} · Face {member.bio_face ? "yes" : "no"}</p>
+          {member.whatsapp_fee_url ? <p><a href={member.whatsapp_fee_url} target="_blank">Send fee reminder on WhatsApp</a></p> : null}
+          <h2>Fees</h2>
+          <table>
+            <thead><tr><th>Receipt</th><th>Kind</th><th>Amount</th><th>Mode</th></tr></thead>
+            <tbody>
+              {(member.fees || []).map((fee: Row) => (
+                <tr key={fee.id}><td>{fee.receipt_no}</td><td>{fee.kind}</td><td>{fee.net_amount}</td><td>{fee.payment_mode}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <h2>Recent punches</h2>
+          <table>
+            <tbody>
+              {(member.attendance || []).map((row: Row) => (
+                <tr key={row.id}><td>{row.punched_at}</td><td>{row.direction}</td><td>{row.source}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+        <div style={{ display: "grid", gap: 12 }}>
+          <form className="panel" onSubmit={collect} style={{ display: "grid", gap: 8 }}>
+            <h2>Collect fee</h2>
+            <label>Amount<input name="amount" type="number" placeholder={String(member.package?.fee || member.monthly_fee)} /></label>
+            <label>Month<input name="month" type="number" min={1} max={12} defaultValue={new Date().getMonth() + 1} /></label>
+            <label>Year<input name="year" type="number" defaultValue={new Date().getFullYear()} /></label>
+            <label>Mode
+              <select name="payment_mode"><option value="cash">Cash</option><option value="bank">Bank</option><option value="online">Online</option></select>
+            </label>
+            <label>Note<input name="note" /></label>
+            <button className="btn">Save fee</button>
+          </form>
+          <div className="panel row">
+            <button className="btn light" onClick={() => action(`/members/${member.id}/activate`)}>Activate</button>
+            <button className="btn light" onClick={() => action(`/members/${member.id}/deactivate`)}>Deactivate</button>
+            <button className="btn light" onClick={() => action(`/members/${member.id}/freeze`, { days: 15 })}>Freeze 15 days</button>
+            <button className="btn light" onClick={() => action(`/members/${member.id}/unfreeze`)}>Unfreeze</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

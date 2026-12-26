@@ -1,0 +1,13 @@
+.DS_Store
+api/vendor
+api/.env
+api/.env.backup
+api/.env.production
+api/database/*.sqlite
+api/database/*.sqlite-journal
+api/public/storage
+api/storage/*.key
+api/storage/logs/*
+web/node_modules
+web/.next
+web/.env*

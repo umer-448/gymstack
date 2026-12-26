@@ -1,0 +1,730 @@
+"use client";
+
+import { FormEvent, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import { API_ORIGIN, api, Row } from "@/lib/api";
+
+const titles: Record<string, string> = {
+  packages: "Packages",
+  fees: "Fees",
+  visitors: "Visitors",
+  enquiries: "Enquiries",
+  requests: "Requests",
+  attendance: "Attendance",
+  devices: "Devices",
+  services: "Services",
+  sessions: "Sessions",
+  users: "Staff",
+  roles: "Roles",
+  petty: "Petty cash",
+  banks: "Banks",
+  reports: "Reports",
+  import: "Import",
+  settings: "Settings",
+  activity: "Activity",
+};
+
+const columns: Record<string, string[]> = {
+  packages: ["name", "fee", "duration_value", "duration_type", "registration_fee", "freezing_days", "is_active"],
+  fees: ["receipt_no", "member_name", "kind", "net_amount", "payment_mode", "paid_at"],
+  visitors: ["name", "phone", "visited_on", "visitor_type", "fee", "payment_mode"],
+  enquiries: ["name", "phone", "source", "interest", "status", "follow_up_on"],
+  requests: ["name", "phone", "type", "amount", "status", "created_at"],
+  attendance: ["person_name", "raw_pin", "punched_at", "direction", "source", "device_name"],
+  devices: ["name", "serial_number", "status", "last_seen_at", "ip_address", "pending_commands"],
+  services: ["name", "type", "is_active", "trainers"],
+  sessions: ["member_name", "trainer_name", "service_name", "scheduled_at", "status"],
+  users: ["name", "email", "role", "staff_type", "phone", "is_active"],
+  roles: ["name", "slug", "description", "permissions"],
+  petty: ["spent_on", "user_name", "direction", "category", "amount", "note"],
+  banks: ["bank_name", "account_title", "account_number", "is_active"],
+  activity: ["created_at", "user_name", "action", "description"],
+  import: ["created_at", "source", "status", "summary"],
+};
+
+const reports = ["defaulters", "upcoming", "new-members", "check-ins", "sales", "billing", "daily-closing"];
+
+function text(value: unknown): string {
+  if (value == null || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "number" || typeof value === "string") return String(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      if (item && typeof item === "object" && "name" in item) return String((item as Row).name);
+      return String(item);
+    }).join(", ") || "—";
+  }
+  if (typeof value === "object") {
+    const row = value as Row;
+    if (row.name) return String(row.name);
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+function SimpleTable({ name, rows, onReview }: { name: string; rows: Row[]; onReview?: (id: number, status: string) => void }) {
+  const keys = columns[name] || Object.keys(rows[0] || {}).slice(0, 8);
+  if (!rows.length) return <p className="muted">No rows yet.</p>;
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            {keys.map((key) => <th key={key}>{key.replaceAll("_", " ")}</th>)}
+            {onReview ? <th>Review</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id ?? JSON.stringify(row)}>
+              {keys.map((key) => <td key={key}>{text(row[key])}</td>)}
+              {onReview && row.status === "pending" ? (
+                <td className="row">
+                  <button className="btn" type="button" onClick={() => onReview(row.id, "approved")}>Approve</button>
+                  <button className="btn light" type="button" onClick={() => onReview(row.id, "rejected")}>Reject</button>
+                </td>
+              ) : onReview ? <td>{row.status}</td> : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+async function optional(path: string): Promise<Row[]> {
+  try {
+    const json = await api(path);
+    return json.data || [];
+  } catch {
+    return [];
+  }
+}
+
+export default function SectionPage() {
+  const params = useParams<{ name: string }>();
+  const name = String(params.name || "");
+  const [rows, setRows] = useState<Row[]>([]);
+  const [extra, setExtra] = useState<Row | null>(null);
+  const [reportData, setReportData] = useState<unknown>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    setError("");
+    setMessage("");
+    setReportData(null);
+  }, [name]);
+
+  useEffect(() => {
+    if (!titles[name]) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const loaded = await loadSection(name);
+        if (!cancelled) {
+          setRows(loaded.rows);
+          setExtra(loaded.extra);
+        }
+      } catch (caught) {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : "Could not load this section");
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [name, tick]);
+
+  function reload() {
+    setTick((value) => value + 1);
+  }
+
+  async function send(path: string, body: Row | FormData, method = "POST") {
+    setError("");
+    setMessage("");
+    const payload = body instanceof FormData ? body : JSON.stringify(body);
+    const json = await api(path, { method, body: payload });
+    setMessage("Saved.");
+    reload();
+    return json;
+  }
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>, path: string, body: Row, method = "POST") {
+    event.preventDefault();
+    try {
+      await send(path, body, method);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Save failed");
+    }
+  }
+
+  async function review(id: number, status: string) {
+    try {
+      await send(`/requests/${id}/review`, { status });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Review failed");
+    }
+  }
+
+  if (!titles[name]) return <p>This section is not on the desk.</p>;
+
+  return (
+    <div>
+      <div className="top">
+        <div>
+          <p className="muted">Desk</p>
+          <h1>{titles[name]}</h1>
+        </div>
+      </div>
+      {error ? <p className="error">{error}</p> : null}
+      {message ? <p>{message}</p> : null}
+      <div className={name === "settings" || name === "reports" || name === "import" ? "stack" : "split"}>
+        <section className="panel">
+          {name === "reports" ? <ReportView data={reportData} /> : <SimpleTable name={name} rows={rows} onReview={name === "requests" ? review : undefined} />}
+        </section>
+        <SectionForm name={name} extra={extra} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
+      </div>
+    </div>
+  );
+}
+
+async function loadSection(name: string): Promise<{ rows: Row[]; extra: Row | null }> {
+  if (name === "settings") {
+    const json = await api("/settings");
+    return { rows: [], extra: json.data };
+  }
+  if (name === "roles") {
+    const json = await api("/roles");
+    return { rows: json.data, extra: { catalog: json.catalog } };
+  }
+  if (name === "reports") return { rows: [], extra: null };
+  if (name === "fees") {
+    const [fees, members] = await Promise.all([api("/fees"), optional("/members")]);
+    return { rows: fees.data, extra: { members } };
+  }
+  if (name === "attendance") {
+    const [logs, members] = await Promise.all([api("/attendance"), optional("/members")]);
+    return { rows: logs.data, extra: { members } };
+  }
+  if (name === "sessions") {
+    const [sessions, members, users, services] = await Promise.all([
+      api("/sessions"),
+      optional("/members"),
+      optional("/users"),
+      optional("/services"),
+    ]);
+    return { rows: sessions.data, extra: { members, users, services } };
+  }
+  if (name === "users" || name === "petty") {
+    const [primary, roles, users] = await Promise.all([
+      api(name === "users" ? "/users" : "/petty"),
+      name === "users" ? optional("/roles") : Promise.resolve([]),
+      name === "petty" ? optional("/users") : Promise.resolve([]),
+    ]);
+    return { rows: primary.data, extra: { roles, users } };
+  }
+  const json = await api(`/${name === "import" ? "imports" : name}`);
+  return { rows: json.data || [], extra: null };
+}
+
+function SectionForm({
+  name, extra, onSubmit, send, setReportData, setError, setMessage,
+}: {
+  name: string;
+  extra: Row | null;
+  onSubmit: (event: FormEvent<HTMLFormElement>, path: string, body: Row, method?: string) => Promise<void>;
+  send: (path: string, body: Row | FormData, method?: string) => Promise<Row>;
+  setReportData: (data: unknown) => void;
+  setError: (value: string) => void;
+  setMessage: (value: string) => void;
+}) {
+  if (name === "packages") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/packages", {
+          name: form.get("name"),
+          duration_type: form.get("duration_type"),
+          duration_value: Number(form.get("duration_value")),
+          fee: Number(form.get("fee")),
+          registration_fee: Number(form.get("registration_fee") || 0),
+          freezing_days: Number(form.get("freezing_days") || 0),
+        });
+      }}>
+        <h2>New package</h2>
+        <label>Name<input name="name" required /></label>
+        <label>Fee<input name="fee" type="number" min={0} required /></label>
+        <label>Registration fee<input name="registration_fee" type="number" min={0} defaultValue={0} /></label>
+        <label>Length<input name="duration_value" type="number" min={1} defaultValue={1} required /></label>
+        <label>Unit
+          <select name="duration_type" defaultValue="months">
+            <option value="days">Days</option>
+            <option value="weeks">Weeks</option>
+            <option value="months">Months</option>
+          </select>
+        </label>
+        <label>Freeze days<input name="freezing_days" type="number" min={0} defaultValue={0} /></label>
+        <button className="btn">Save package</button>
+      </form>
+    );
+  }
+
+  if (name === "fees") {
+    const members = extra?.members || [];
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/fees", {
+          member_id: Number(form.get("member_id")),
+          amount: form.get("amount") ? Number(form.get("amount")) : undefined,
+          payment_mode: form.get("payment_mode"),
+          period_month: Number(form.get("month")),
+          period_year: Number(form.get("year")),
+          note: form.get("note"),
+        });
+      }}>
+        <h2>Collect fee</h2>
+        <MemberSelect members={members} />
+        <label>Amount<input name="amount" type="number" min={0} placeholder="Package fee" /></label>
+        <label>Month<input name="month" type="number" min={1} max={12} defaultValue={new Date().getMonth() + 1} /></label>
+        <label>Year<input name="year" type="number" defaultValue={new Date().getFullYear()} /></label>
+        <PayMode />
+        <label>Note<input name="note" /></label>
+        <button className="btn">Save fee</button>
+      </form>
+    );
+  }
+
+  if (name === "visitors") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/visitors", {
+          name: form.get("name"),
+          phone: form.get("phone"),
+          visitor_type: form.get("visitor_type") || "Day pass",
+          fee: form.get("fee") ? Number(form.get("fee")) : undefined,
+          payment_mode: form.get("payment_mode"),
+        });
+      }}>
+        <h2>Walk-in</h2>
+        <label>Name<input name="name" required /></label>
+        <label>Phone<input name="phone" /></label>
+        <label>Type<input name="visitor_type" defaultValue="Day pass" /></label>
+        <label>Fee<input name="fee" type="number" min={0} /></label>
+        <PayMode />
+        <button className="btn">Save visitor</button>
+      </form>
+    );
+  }
+
+  if (name === "enquiries") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/enquiries", {
+          name: form.get("name"),
+          phone: form.get("phone"),
+          source: form.get("source"),
+          interest: form.get("interest"),
+          notes: form.get("notes"),
+        });
+      }}>
+        <h2>New enquiry</h2>
+        <label>Name<input name="name" required /></label>
+        <label>Phone<input name="phone" /></label>
+        <label>Source<input name="source" placeholder="Walk-in, phone, Instagram" /></label>
+        <label>Interest<input name="interest" /></label>
+        <label>Notes<textarea name="notes" /></label>
+        <button className="btn">Save enquiry</button>
+      </form>
+    );
+  }
+
+  if (name === "requests") {
+    return <aside className="panel"><h2>Approvals</h2><p className="muted">Registration forms and bank-transfer proofs wait here. Approving a fee proof records the payment and extends the due date.</p></aside>;
+  }
+
+  if (name === "attendance") {
+    const members = extra?.members || [];
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/attendance", {
+          member_id: Number(form.get("member_id")),
+          direction: form.get("direction"),
+        });
+      }}>
+        <h2>Mark by hand</h2>
+        <p className="muted">Door punches arrive from the terminal. Use this when the desk checks someone in without the device.</p>
+        <MemberSelect members={members} />
+        <label>Direction
+          <select name="direction"><option value="in">In</option><option value="out">Out</option></select>
+        </label>
+        <button className="btn">Save punch</button>
+      </form>
+    );
+  }
+
+  if (name === "devices") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/devices", {
+          name: form.get("name"),
+          serial_number: form.get("serial_number"),
+          ip_address: form.get("ip_address"),
+        });
+      }}>
+        <h2>Register a terminal</h2>
+        <p className="muted">Set the ZKTeco cloud server to {API_ORIGIN}/iclock. The serial here must match the machine. Fingerprints stay on the device.</p>
+        <label>Name<input name="name" required placeholder="Front door" /></label>
+        <label>Serial<input name="serial_number" required /></label>
+        <label>LAN IP<input name="ip_address" placeholder="Optional" /></label>
+        <button className="btn">Save device</button>
+      </form>
+    );
+  }
+
+  if (name === "services") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/services", { name: form.get("name"), type: form.get("type") || "personal" });
+      }}>
+        <h2>Training service</h2>
+        <label>Name<input name="name" required /></label>
+        <label>Type<input name="type" defaultValue="personal" /></label>
+        <button className="btn">Save service</button>
+      </form>
+    );
+  }
+
+  if (name === "sessions") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/sessions", {
+          member_id: Number(form.get("member_id")),
+          trainer_id: form.get("trainer_id") ? Number(form.get("trainer_id")) : undefined,
+          training_service_id: form.get("training_service_id") ? Number(form.get("training_service_id")) : undefined,
+          scheduled_at: form.get("scheduled_at"),
+          status: form.get("status"),
+          notes: form.get("notes"),
+        });
+      }}>
+        <h2>Book a session</h2>
+        <MemberSelect members={extra?.members || []} />
+        <label>Trainer
+          <select name="trainer_id"><option value="">Unassigned</option>{(extra?.users || []).map((user: Row) => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
+        </label>
+        <label>Service
+          <select name="training_service_id"><option value="">None</option>{(extra?.services || []).map((service: Row) => <option key={service.id} value={service.id}>{service.name}</option>)}</select>
+        </label>
+        <label>When<input name="scheduled_at" type="datetime-local" required /></label>
+        <label>Status
+          <select name="status"><option value="scheduled">Scheduled</option><option value="present">Present</option><option value="absent">Absent</option><option value="cancelled">Cancelled</option></select>
+        </label>
+        <label>Notes<input name="notes" /></label>
+        <button className="btn">Save session</button>
+      </form>
+    );
+  }
+
+  if (name === "users") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/users", {
+          name: form.get("name"),
+          email: form.get("email"),
+          phone: form.get("phone"),
+          password: form.get("password"),
+          role_id: Number(form.get("role_id")),
+          staff_type: form.get("staff_type"),
+        });
+      }}>
+        <h2>New staff</h2>
+        <label>Name<input name="name" required /></label>
+        <label>Email<input name="email" type="email" required /></label>
+        <label>Phone<input name="phone" /></label>
+        <label>Password<input name="password" type="password" minLength={8} required /></label>
+        <label>Role
+          <select name="role_id" required>{(extra?.roles || []).map((role: Row) => <option key={role.id} value={role.id}>{role.name}</option>)}</select>
+        </label>
+        <label>Type
+          <select name="staff_type"><option value="operator">Operator</option><option value="trainer">Trainer</option><option value="admin">Admin</option></select>
+        </label>
+        <button className="btn">Save staff</button>
+      </form>
+    );
+  }
+
+  if (name === "roles") {
+    const catalog = extra?.catalog || [];
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/roles", {
+          name: form.get("name"),
+          description: form.get("description"),
+          sees_all_branches: form.get("sees_all_branches") === "on",
+          permissions: form.getAll("permissions"),
+        });
+      }}>
+        <h2>New role</h2>
+        <label>Name<input name="name" required /></label>
+        <label>Description<input name="description" /></label>
+        <label className="check"><input name="sees_all_branches" type="checkbox" /> All branches</label>
+        <div className="stack">
+          {catalog.map((item: Row) => (
+            <label className="check" key={item.key}><input type="checkbox" name="permissions" value={item.key} /> {item.label}</label>
+          ))}
+        </div>
+        <button className="btn">Save role</button>
+      </form>
+    );
+  }
+
+  if (name === "petty") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/petty", {
+          user_id: Number(form.get("user_id")),
+          direction: form.get("direction"),
+          category: form.get("category") || "general",
+          amount: Number(form.get("amount")),
+          note: form.get("note"),
+        });
+      }}>
+        <h2>Petty entry</h2>
+        <label>Staff
+          <select name="user_id" required>{(extra?.users || []).map((user: Row) => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
+        </label>
+        <label>Direction
+          <select name="direction"><option value="out">Out</option><option value="in">In</option></select>
+        </label>
+        <label>Category<input name="category" defaultValue="general" /></label>
+        <label>Amount<input name="amount" type="number" min={1} required /></label>
+        <label>Note<input name="note" /></label>
+        <button className="btn">Save entry</button>
+      </form>
+    );
+  }
+
+  if (name === "banks") {
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        return onSubmit(event, "/banks", {
+          bank_name: form.get("bank_name"),
+          account_title: form.get("account_title"),
+          account_number: form.get("account_number"),
+        });
+      }}>
+        <h2>Bank account</h2>
+        <p className="muted">Members see these accounts on their payment link. There is no card gateway.</p>
+        <label>Bank<input name="bank_name" required /></label>
+        <label>Title<input name="account_title" required /></label>
+        <label>Number<input name="account_number" required /></label>
+        <button className="btn">Save account</button>
+      </form>
+    );
+  }
+
+  if (name === "reports") {
+    return (
+      <form className="panel stack" onSubmit={async (event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        const report = String(form.get("report"));
+        const params = new URLSearchParams();
+        if (form.get("from")) params.set("from", String(form.get("from")));
+        if (form.get("to")) params.set("to", String(form.get("to")));
+        try {
+          const json = await api(`/reports/${report}?${params.toString()}`);
+          setReportData(json.data);
+          setError("");
+        } catch (caught) {
+          setError(caught instanceof Error ? caught.message : "Report failed");
+        }
+      }}>
+        <h2>Run a report</h2>
+        <label>Report
+          <select name="report">{reports.map((report) => <option key={report} value={report}>{report}</option>)}</select>
+        </label>
+        <label>From<input name="from" type="date" /></label>
+        <label>To<input name="to" type="date" /></label>
+        <button className="btn">Run</button>
+      </form>
+    );
+  }
+
+  if (name === "import") {
+    return (
+      <div className="stack">
+        <form className="panel stack" onSubmit={async (event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const file = form.get("file");
+          if (!(file instanceof File) || !file.size) {
+            setError("Choose a JSON file.");
+            return;
+          }
+          const body = new FormData();
+          body.append("file", file);
+          try {
+            const json = await send("/imports/json", body);
+            const passwords = json.data?.staff_temporary_passwords;
+            setMessage(passwords ? `Imported. Temporary staff passwords (shown once): ${JSON.stringify(passwords)}` : "Imported.");
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : "Import failed");
+          }
+        }}>
+          <h2>JSON file</h2>
+          <p className="muted">TecGym-shaped export: packages, members, fees, visitors, enquiries. Old staff passwords are discarded.</p>
+          <label>File<input name="file" type="file" accept="application/json,.json" required /></label>
+          <button className="btn">Import file</button>
+        </form>
+        <form className="panel stack" onSubmit={async (event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          try {
+            const json = await send("/imports/tecgym", {
+              base_url: form.get("base_url"),
+              email: form.get("email"),
+              password: form.get("password"),
+            });
+            const passwords = json.data?.staff_temporary_passwords;
+            setMessage(passwords ? `Copied. Temporary staff passwords (shown once): ${JSON.stringify(passwords)}` : "Copied.");
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : "Pull failed");
+          }
+        }}>
+          <h2>Read from TecGym</h2>
+          <p className="muted">This signs in, then only downloads lists. Do not use it to add or edit anything on the live gym.</p>
+          <label>Base URL<input name="base_url" required placeholder="https://tecgym.app" /></label>
+          <label>Email<input name="email" type="email" required /></label>
+          <label>Password<input name="password" type="password" required /></label>
+          <button className="btn light">Copy lists</button>
+        </form>
+        <form className="panel" onSubmit={async (event) => {
+          event.preventDefault();
+          try {
+            const json = await api("/exports/gym");
+            const blob = new Blob([JSON.stringify(json.data, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "gymstack-export.json";
+            link.click();
+            URL.revokeObjectURL(url);
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : "Export failed");
+          }
+        }}>
+          <h2>Export this gym</h2>
+          <button className="btn light" type="submit">Download JSON</button>
+        </form>
+      </div>
+    );
+  }
+
+  if (name === "settings") {
+    const gym = extra?.gym;
+    const branch = extra?.branches?.[0];
+    if (!gym) return <aside className="panel">Loading settings…</aside>;
+    const origin = typeof window === "undefined" ? "" : window.location.origin;
+    return (
+      <form className="panel stack" onSubmit={(event) => {
+        const form = new FormData(event.currentTarget);
+        const body: Row = {
+          phone: form.get("phone"),
+          whatsapp_number: form.get("whatsapp_number"),
+          city: form.get("city"),
+          address: form.get("address"),
+          lock_defaulters: form.get("lock_defaulters") === "on",
+          fee_message: form.get("fee_message"),
+          welcome_message: form.get("welcome_message"),
+          branch_id: branch?.id,
+          branch_name: form.get("branch_name"),
+          visitor_fee: Number(form.get("visitor_fee") || 0),
+          branch_lock_defaulters: form.get("branch_lock_defaulters") === "on",
+          invoice_name: form.get("invoice_name"),
+          invoice_phone: form.get("invoice_phone"),
+          invoice_address: form.get("invoice_address"),
+        };
+        if (form.get("opens_at")) body.opens_at = form.get("opens_at");
+        if (form.get("closes_at")) body.closes_at = form.get("closes_at");
+        return onSubmit(event, "/settings", body, "PATCH");
+      }}>
+        <h2>{gym.name}</h2>
+        {branch ? <p className="muted">Join link: {origin}{branch.join_path}</p> : null}
+        <label>Phone<input name="phone" defaultValue={gym.phone || ""} /></label>
+        <label>WhatsApp<input name="whatsapp_number" defaultValue={gym.whatsapp_number || ""} /></label>
+        <label>City<input name="city" defaultValue={gym.city || ""} /></label>
+        <label>Address<textarea name="address" defaultValue={gym.address || ""} /></label>
+        <label className="check"><input name="lock_defaulters" type="checkbox" defaultChecked={!!gym.lock_defaulters} /> Lock defaulters on the door</label>
+        <label>Fee reminder<textarea name="fee_message" defaultValue={gym.settings?.fee_message || ""} /></label>
+        <label>Welcome<textarea name="welcome_message" defaultValue={gym.settings?.welcome_message || ""} /></label>
+        <h2>Branch</h2>
+        <label>Name<input name="branch_name" defaultValue={branch?.name || ""} /></label>
+        <label>Visitor fee<input name="visitor_fee" type="number" min={0} defaultValue={branch?.visitor_fee || 0} /></label>
+        <label>Opens<input name="opens_at" type="time" defaultValue={String(branch?.opens_at || "").slice(0, 5)} /></label>
+        <label>Closes<input name="closes_at" type="time" defaultValue={String(branch?.closes_at || "").slice(0, 5)} /></label>
+        <label className="check"><input name="branch_lock_defaulters" type="checkbox" defaultChecked={!!branch?.lock_defaulters} /> This branch locks defaulters</label>
+        <label>Invoice name<input name="invoice_name" defaultValue={branch?.invoice_name || ""} /></label>
+        <label>Invoice phone<input name="invoice_phone" defaultValue={branch?.invoice_phone || ""} /></label>
+        <label>Invoice address<input name="invoice_address" defaultValue={branch?.invoice_address || ""} /></label>
+        <button className="btn">Save settings</button>
+      </form>
+    );
+  }
+
+  return null;
+}
+
+function MemberSelect({ members }: { members: Row[] }) {
+  return (
+    <label>Member
+      <select name="member_id" required>
+        {members.map((member) => <option key={member.id} value={member.id}>{member.membership_no} · {member.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function PayMode() {
+  return (
+    <label>Mode
+      <select name="payment_mode">
+        <option value="cash">Cash</option>
+        <option value="bank">Bank</option>
+        <option value="card">Card</option>
+        <option value="wallet">Wallet</option>
+        <option value="online">Online</option>
+      </select>
+    </label>
+  );
+}
+
+function ReportView({ data }: { data: unknown }) {
+  if (data == null) return <p className="muted">Pick a report and run it.</p>;
+  if (Array.isArray(data)) return <SimpleTable name="reports" rows={data as Row[]} />;
+  if (typeof data === "object") {
+    const row = data as Row;
+    const scalars = Object.entries(row).filter(([, value]) => value == null || typeof value !== "object");
+    const byMode = Array.isArray(row.by_mode) ? row.by_mode as Row[] : [];
+    return (
+      <div className="stack">
+        <div className="grid">
+          {scalars.map(([key, value]) => (
+            <article key={key} className="card"><div className="muted">{key.replaceAll("_", " ")}</div><div className="stat">{text(value)}</div></article>
+          ))}
+        </div>
+        {byMode.length ? <SimpleTable name="reports" rows={byMode} /> : null}
+      </div>
+    );
+  }
+  return <p>{text(data)}</p>;
+}
