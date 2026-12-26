@@ -286,6 +286,18 @@ class MemberController extends Controller
         return response()->json(['data' => $member->fresh()->load(['package', 'trainer', 'gym'])->toApi()]);
     }
 
+    /**
+     * Remove a member and the fees and history tied to them.
+     */
+    public function destroy(Request $request, Member $member)
+    {
+        $this->owns($request, $member);
+        $this->activity->log($request->user(), 'member.deleted', 'Deleted '.$member->name, 'member', $member->id);
+        $member->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
     private function owns(Request $request, Member $member): void
     {
         abort_unless((int) $member->gym_id === $this->gymId($request), 404);

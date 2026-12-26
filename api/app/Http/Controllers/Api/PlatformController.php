@@ -136,6 +136,11 @@ class PlatformController extends Controller
     public function updateGym(Request $request, Gym $gym)
     {
         $data = $request->validate([
+            'name' => ['nullable', 'string', 'max:160'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'email' => ['nullable', 'email'],
+            'city' => ['nullable', 'string', 'max:80'],
+            'address' => ['nullable', 'string', 'max:255'],
             'is_active' => ['nullable', 'boolean'],
             'plan_id' => ['nullable', 'integer', 'exists:plans,id'],
             'license_ends_at' => ['nullable', 'date'],
@@ -145,6 +150,11 @@ class PlatformController extends Controller
             'lock_defaulters' => ['nullable', 'boolean'],
         ]);
 
+        foreach (['name', 'phone', 'email', 'city', 'address'] as $field) {
+            if (array_key_exists($field, $data) && $data[$field] !== null) {
+                $gym->{$field} = $data[$field];
+            }
+        }
         if (array_key_exists('is_active', $data)) {
             $gym->is_active = (bool) $data['is_active'];
         }
@@ -170,5 +180,27 @@ class PlatformController extends Controller
         $gym->save();
 
         return response()->json(['data' => $gym->fresh('plan')->toApi()]);
+    }
+
+    /**
+     * Remove a gym and the members, staff, and fees that belong to it.
+     */
+    public function destroyGym(Request $request, Gym $gym)
+    {
+        $this->activity->log($request->user(), 'gym.deleted', 'Deleted gym '.$gym->name, 'gym', $gym->id);
+        $gym->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    /**
+     * Remove a plan that no gym is using.
+     */
+    public function destroyPlan(Plan $plan)
+    {
+        abort_if(Gym::query()->where('plan_id', $plan->id)->exists(), 422, 'This plan is still used by a gym.');
+        $plan->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
     }
 }

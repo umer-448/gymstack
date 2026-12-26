@@ -5,32 +5,32 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { clearSession, currentUser, Row } from "@/lib/api";
 
-const links = [
-  ["Dashboard", "/desk"],
-  ["Members", "/desk/members"],
-  ["Packages", "/desk/go/packages"],
-  ["Fees", "/desk/go/fees"],
-  ["Visitors", "/desk/go/visitors"],
-  ["Enquiries", "/desk/go/enquiries"],
-  ["Requests", "/desk/go/requests"],
-  ["Attendance", "/desk/go/attendance"],
-  ["Devices", "/desk/go/devices"],
-  ["Services", "/desk/go/services"],
-  ["Sessions", "/desk/go/sessions"],
-  ["Staff", "/desk/go/users"],
-  ["Roles", "/desk/go/roles"],
-  ["Petty cash", "/desk/go/petty"],
-  ["Banks", "/desk/go/banks"],
-  ["Reports", "/desk/go/reports"],
-  ["Import", "/desk/go/import"],
-  ["Settings", "/desk/go/settings"],
-  ["Activity", "/desk/go/activity"],
+type Item = [string, string];
+
+const deskGroups: { label: string; items: Item[] }[] = [
+  { label: "Desk", items: [["Dashboard", "/desk"]] },
+  { label: "Members", items: [["Members", "/desk/members"], ["Visitors", "/desk/go/visitors"], ["Enquiries", "/desk/go/enquiries"], ["Requests", "/desk/go/requests"]] },
+  { label: "Money", items: [["Packages", "/desk/go/packages"], ["Fees", "/desk/go/fees"], ["Petty cash", "/desk/go/petty"], ["Banks", "/desk/go/banks"], ["Reports", "/desk/go/reports"]] },
+  { label: "Training", items: [["Services", "/desk/go/services"], ["Sessions", "/desk/go/sessions"]] },
+  { label: "Door", items: [["Attendance", "/desk/go/attendance"], ["Devices", "/desk/go/devices"]] },
+  { label: "Settings", items: [["Branch", "/desk/go/settings"], ["Staff", "/desk/go/users"], ["Roles", "/desk/go/roles"], ["Import", "/desk/go/import"], ["Activity", "/desk/go/activity"], ["Profile", "/account"]] },
 ];
+
+const platformGroups: { label: string; items: Item[] }[] = [
+  { label: "Platform", items: [["Gyms", "/platform"], ["Profile", "/account"]] },
+];
+
+function matches(href: string, pathname: string) {
+  if (href === "/desk" || href === "/platform") return pathname === href;
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<Row | null>(null);
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const saved = currentUser();
@@ -39,26 +39,79 @@ export function Shell({ children }: { children: React.ReactNode }) {
       return;
     }
     setUser(saved);
+    const stored = localStorage.getItem("gymstack_nav");
+    const narrow = window.matchMedia("(max-width: 900px)").matches;
+    setOpen(stored ? stored === "open" : !narrow);
   }, [router]);
 
-  if (!user) return <main className="main">Loading desk…</main>;
+  useEffect(() => {
+    function refresh() {
+      setUser(currentUser());
+    }
+    window.addEventListener("gymstack-user", refresh);
+    return () => window.removeEventListener("gymstack-user", refresh);
+  }, []);
+
+  function toggleNav() {
+    setOpen((value) => {
+      const next = !value;
+      localStorage.setItem("gymstack_nav", next ? "open" : "closed");
+      return next;
+    });
+  }
+
+  if (!user) return <main className="main">Loading…</main>;
+
+  const groups = user.is_platform ? platformGroups : deskGroups;
 
   return (
-    <div className="shell">
+    <div className={open ? "shell open" : "shell closed"}>
+      <button className="backdrop" type="button" aria-label="Close menu" onClick={toggleNav} />
       <aside className="side">
-        <div>
-          <div className="brand">Gym<span>Stack</span></div>
-          <div className="muted">{user.gym?.name || "Platform"}</div>
+        <div className="side-head">
+          <div>
+            <div className="brand">Gym<span>Stack</span></div>
+            <div className="muted">{user.gym?.name || "Platform"}</div>
+          </div>
+          <button className="icon" type="button" onClick={toggleNav} aria-label="Close menu">×</button>
         </div>
         <nav className="nav">
-          {user.is_platform ? <Link href="/platform">Gyms</Link> : null}
-          {links.map(([label, href]) => (
-            <Link key={href} href={href} className={pathname === href ? "active" : ""}>{label}</Link>
-          ))}
+          {groups.map((group) => {
+            const active = group.items.some(([, href]) => matches(href, pathname));
+            const shown = opened[group.label] ?? (active || group.items.length === 1);
+            return (
+              <div key={group.label}>
+                {group.items.length > 1 ? (
+                  <button className="nav-label" type="button" onClick={() => setOpened((value) => ({ ...value, [group.label]: !shown }))}>
+                    <span>{group.label}</span>
+                    <span>{shown ? "−" : "+"}</span>
+                  </button>
+                ) : null}
+                {shown ? (
+                  <div className={group.items.length > 1 ? "sub" : ""}>
+                    {group.items.map(([label, href]) => (
+                      <Link key={href} href={href} className={matches(href, pathname) ? "active" : ""} onClick={() => {
+                        if (window.matchMedia("(max-width: 900px)").matches) {
+                          setOpen(false);
+                          localStorage.setItem("gymstack_nav", "closed");
+                        }
+                      }}>{label}</Link>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
           <button onClick={() => { clearSession(); router.push("/login"); }}>Sign out</button>
         </nav>
       </aside>
-      <main className="main">{children}</main>
+      <main className="main">
+        <div className="bar">
+          <button className="btn light" type="button" onClick={toggleNav}>{open ? "Hide menu" : "Menu"}</button>
+          <Link href="/account">{user.name}</Link>
+        </div>
+        {children}
+      </main>
     </div>
   );
 }

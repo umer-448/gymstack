@@ -68,4 +68,15 @@ class FeeController extends Controller
 
         return response()->json(['data' => $fee->toApi()], 201);
     }
+
+    /**
+     * Remove a receipt. The member due date stays as it is.
+     */
+    public function destroy(Request $request, Fee $fee)
+    {
+        abort_unless((int) $fee->gym_id === $this->gymId($request), 404);
+        $fee->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
 }

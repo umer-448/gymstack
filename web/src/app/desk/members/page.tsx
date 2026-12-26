@@ -65,9 +65,9 @@ export default function MembersPage() {
       </div>
       {error ? <p className="error">{error}</p> : null}
       <div className="split">
-        <section className="panel">
+        <section className="panel table-wrap">
           <table>
-            <thead><tr><th>No</th><th>Name</th><th>Phone</th><th>Package</th><th>Due</th><th>Door</th></tr></thead>
+            <thead><tr><th>No</th><th>Name</th><th>Phone</th><th>Package</th><th>Due</th><th>Door</th><th></th></tr></thead>
             <tbody>
               {rows.map((member) => (
                 <tr key={member.id}>
@@ -77,6 +77,15 @@ export default function MembersPage() {
                   <td>{member.package?.name}</td>
                   <td>{member.due_date} {member.is_defaulter ? <span className="pill bad">Due</span> : null}</td>
                   <td>{member.is_locked ? <span className="pill bad">Locked</span> : <span className="pill good">Open</span>}</td>
+                  <td><button className="btn danger" type="button" onClick={async () => {
+                    if (!window.confirm(`Delete ${member.name}?`)) return;
+                    try {
+                      await api(`/members/${member.id}`, { method: "DELETE" });
+                      await load();
+                    } catch (caught) {
+                      setError(caught instanceof Error ? caught.message : "Could not delete the member");
+                    }
+                  }}>Delete</button></td>
                 </tr>
               ))}
             </tbody>

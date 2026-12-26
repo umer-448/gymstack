@@ -145,6 +145,7 @@ class OpsController extends Controller
     {
         $branch = $this->branchFor($request);
         $data = $request->validate([
+            'id' => ['nullable', 'integer'],
             'name' => ['required', 'string', 'max:160'],
             'phone' => ['nullable', 'string', 'max:40'],
             'gender' => ['nullable', 'string'],
@@ -154,18 +155,22 @@ class OpsController extends Controller
             'payment_mode' => ['nullable', 'string', 'max:40'],
             'notes' => ['nullable', 'string'],
         ]);
-        $visitor = Visitor::query()->create([
-            ...$data,
-            'gym_id' => $branch->gym_id,
-            'branch_id' => $branch->id,
-            'visited_on' => $data['visited_on'] ?? today()->toDateString(),
+        $visitor = isset($data['id'])
+            ? Visitor::query()->where('gym_id', $branch->gym_id)->findOrFail($data['id'])
+            : new Visitor(['gym_id' => $branch->gym_id, 'branch_id' => $branch->id, 'created_by' => $request->user()->id]);
+        $visitor->fill([
+            'name' => $data['name'],
+            'phone' => $data['phone'] ?? null,
+            'gender' => $data['gender'] ?? null,
+            'visited_on' => $data['visited_on'] ?? $visitor->visited_on ?? today()->toDateString(),
             'visitor_type' => $data['visitor_type'] ?? 'Day pass',
-            'fee' => $data['fee'] ?? $branch->visitor_fee,
-            'payment_mode' => $data['payment_mode'] ?? 'cash',
-            'created_by' => $request->user()->id,
+            'fee' => $data['fee'] ?? $visitor->fee ?? $branch->visitor_fee,
+            'payment_mode' => $data['payment_mode'] ?? $visitor->payment_mode ?? 'cash',
+            'notes' => $data['notes'] ?? null,
         ]);
+        $visitor->save();
 
-        return response()->json(['data' => $visitor->toApi()], 201);
+        return response()->json(['data' => $visitor->toApi()], $request->filled('id') ? 200 : 201);
     }
 
     public function enquiries(Request $request)
@@ -599,6 +604,88 @@ class OpsController extends Controller
         $rows = ActivityLog::query()->with('user')->where('gym_id', $this->gymId($request))->latest()->limit(200)->get();
 
         return response()->json(['data' => $rows->map->toApi()->values()]);
+    }
+
+    public function destroyPackage(Request $request, Package $package)
+    {
+        return $this->drop($request, $package);
+    }
+
+    public function destroyVisitor(Request $request, Visitor $visitor)
+    {
+        return $this->drop($request, $visitor);
+    }
+
+    public function destroyEnquiry(Request $request, Enquiry $enquiry)
+    {
+        return $this->drop($request, $enquiry);
+    }
+
+    public function destroyService(Request $request, TrainingService $service)
+    {
+        return $this->drop($request, $service);
+    }
+
+    public function destroySession(Request $request, TrainingSession $trainingSession)
+    {
+        return $this->drop($request, $trainingSession);
+    }
+
+    public function destroyBank(Request $request, BankAccount $bank)
+    {
+        return $this->drop($request, $bank);
+    }
+
+    public function destroyDevice(Request $request, Device $device)
+    {
+        return $this->drop($request, $device);
+    }
+
+    public function destroyAttendance(Request $request, AttendanceLog $attendance)
+    {
+        return $this->drop($request, $attendance);
+    }
+
+    public function destroyPetty(Request $request, PettyEntry $petty)
+    {
+        abort_unless((int) $petty->gym_id === $this->gymId($request), 404);
+        $staff = User::query()->find($petty->user_id);
+        if ($staff) {
+            $delta = $petty->direction === 'in' ? -1 * (float) $petty->amount : (float) $petty->amount;
+            $staff->petty_cash_balance = round((float) $staff->petty_cash_balance + $delta, 2);
+            $staff->save();
+        }
+        $petty->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    public function destroyUser(Request $request, User $staff)
+    {
+        abort_unless((int) $staff->gym_id === $this->gymId($request), 404);
+        abort_if($staff->id === $request->user()->id, 422, 'You cannot delete your own login.');
+        $staff->tokens()->delete();
+        $staff->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    public function destroyRole(Request $request, Role $role)
+    {
+        abort_unless((int) $role->gym_id === $this->gymId($request), 404);
+        abort_if($role->is_system, 422, 'System roles stay in place. Edit their permissions instead.');
+        abort_if(User::query()->where('role_id', $role->id)->exists(), 422, 'This role is still assigned to staff.');
+        $role->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    private function drop(Request $request, Package|Visitor|Enquiry|TrainingService|TrainingSession|BankAccount|Device|AttendanceLog $row)
+    {
+        abort_unless((int) $row->gym_id === $this->gymId($request), 404);
+        $row->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
     }
 
     private function dailyClosing(int $gymId, string $day): array

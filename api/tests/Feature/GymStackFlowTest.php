@@ -198,6 +198,100 @@ class GymStackFlowTest extends TestCase
         $this->assertDatabaseMissing('users', ['password' => 'should-not-stick']);
     }
 
+    public function test_profile_gym_and_member_can_be_edited_and_deleted(): void
+    {
+        PermissionCatalog::sync();
+        $plan = Plan::query()->create([
+            'name' => 'Desk',
+            'slug' => 'desk-edit',
+            'max_branches' => 2,
+            'max_members' => 1000,
+            'max_staff' => 10,
+            'monthly_price' => 0,
+            'is_active' => true,
+        ]);
+        User::query()->create([
+            'name' => 'Owner',
+            'email' => 'owner-edit@gymstack.test',
+            'password' => 'GymStack@123',
+            'is_platform' => true,
+            'is_active' => true,
+            'staff_type' => 'platform',
+        ]);
+        $owner = $this->postJson('/api/v1/auth/login', [
+            'email' => 'owner-edit@gymstack.test',
+            'password' => 'GymStack@123',
+        ])->assertOk()->json('data.token');
+
+        $created = $this->token($owner)->postJson('/api/v1/platform/gyms', [
+            'name' => 'Edit Gym',
+            'city' => 'Lahore',
+            'plan_id' => $plan->id,
+            'admin_name' => 'Desk Admin',
+            'admin_email' => 'admin-edit@gymstack.test',
+            'admin_password' => 'Secretpass1',
+            'mark_paid' => true,
+        ])->assertCreated();
+        $gymId = $created->json('data.gym.id');
+
+        $this->token($owner)->patchJson('/api/v1/platform/gyms/'.$gymId, [
+            'name' => 'Edited Gym',
+        ])->assertOk()->assertJsonPath('data.name', 'Edited Gym');
+
+        $spare = $this->token($owner)->postJson('/api/v1/platform/plans', [
+            'name' => 'Spare',
+            'max_branches' => 1,
+            'max_members' => 20,
+            'max_staff' => 2,
+            'monthly_price' => 0,
+        ])->assertOk();
+        $this->token($owner)->deleteJson('/api/v1/platform/plans/'.$spare->json('data.id'))->assertOk();
+        $this->token($owner)->deleteJson('/api/v1/platform/plans/'.$plan->id)->assertStatus(422);
+
+        $this->token($owner)->patchJson('/api/v1/auth/profile', [
+            'name' => 'Owner Two',
+            'email' => 'owner-edit@gymstack.test',
+            'password' => 'GymStack@123',
+        ])->assertStatus(422);
+        $this->token($owner)->patchJson('/api/v1/auth/profile', [
+            'name' => 'Owner Two',
+            'email' => 'owner-edit@gymstack.test',
+            'current_password' => 'GymStack@123',
+            'password' => 'GymStack@456',
+        ])->assertOk()->assertJsonPath('data.name', 'Owner Two');
+
+        $admin = $this->postJson('/api/v1/auth/login', [
+            'email' => 'admin-edit@gymstack.test',
+            'password' => 'Secretpass1',
+        ])->assertOk()->json('data.token');
+        $package = $this->token($admin)->postJson('/api/v1/packages', [
+            'name' => 'Monthly',
+            'duration_type' => 'months',
+            'duration_value' => 1,
+            'fee' => 5000,
+        ])->assertCreated();
+        $this->token($admin)->postJson('/api/v1/packages', [
+            'id' => $package->json('data.id'),
+            'name' => 'Monthly Plus',
+            'duration_type' => 'months',
+            'duration_value' => 1,
+            'fee' => 5500,
+        ])->assertOk()->assertJsonPath('data.name', 'Monthly Plus');
+
+        $member = $this->token($admin)->postJson('/api/v1/members', [
+            'name' => 'Ali',
+            'phone' => '03001110000',
+            'package_id' => $package->json('data.id'),
+        ])->assertCreated();
+        $this->token($admin)->patchJson('/api/v1/members/'.$member->json('data.id'), [
+            'name' => 'Ali Khan',
+        ])->assertOk()->assertJsonPath('data.name', 'Ali Khan');
+        $this->token($admin)->deleteJson('/api/v1/members/'.$member->json('data.id'))->assertOk();
+        $this->token($admin)->deleteJson('/api/v1/packages/'.$package->json('data.id'))->assertOk();
+        $this->token($owner)->deleteJson('/api/v1/platform/gyms/'.$gymId)->assertOk();
+        $this->assertDatabaseMissing('gyms', ['id' => $gymId]);
+    }
+
     private function token(string $token): static
     {
         $this->app['auth']->forgetGuards();

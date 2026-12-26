@@ -60,6 +60,38 @@ class AuthController extends Controller
     }
 
     /**
+     * Update the signed-in user's own name, email, phone, or password.
+     */
+    public function updateProfile(Request $request)
+    {
+        $user = $request->user();
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'email' => ['required', 'email'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'current_password' => ['nullable', 'string'],
+            'password' => ['nullable', 'string', 'min:8'],
+        ]);
+        if (User::query()->where('email', $data['email'])->whereKeyNot($user->id)->exists()) {
+            throw ValidationException::withMessages(['email' => 'Email is already in use.']);
+        }
+        if (! empty($data['password'])) {
+            if (empty($data['current_password']) || ! Hash::check($data['current_password'], $user->password)) {
+                throw ValidationException::withMessages(['current_password' => 'Current password is incorrect.']);
+            }
+            $user->password = $data['password'];
+        }
+        $user->fill([
+            'name' => $data['name'],
+            'email' => $data['email'],
+            'phone' => $data['phone'] ?? null,
+        ]);
+        $user->save();
+
+        return response()->json(['data' => $user->fresh()->load('gym', 'role.permissions', 'branch')->toApi()]);
+    }
+
+    /**
      * Revoke the current token.
      */
     public function logout(Request $request)

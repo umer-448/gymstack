@@ -43,6 +43,21 @@ const columns: Record<string, string[]> = {
 };
 
 const reports = ["defaulters", "upcoming", "new-members", "check-ins", "sales", "billing", "daily-closing"];
+const editPaths = new Set(["packages", "visitors", "enquiries", "devices", "services", "sessions", "users", "roles", "banks"]);
+const deletePaths: Record<string, string> = {
+  packages: "/packages",
+  fees: "/fees",
+  visitors: "/visitors",
+  enquiries: "/enquiries",
+  attendance: "/attendance",
+  devices: "/devices",
+  services: "/services",
+  sessions: "/sessions",
+  users: "/users",
+  roles: "/roles",
+  petty: "/petty",
+  banks: "/banks",
+};
 
 function text(value: unknown): string {
   if (value == null || value === "") return "—";
@@ -62,7 +77,7 @@ function text(value: unknown): string {
   return String(value);
 }
 
-function SimpleTable({ name, rows, onReview }: { name: string; rows: Row[]; onReview?: (id: number, status: string) => void }) {
+function SimpleTable({ name, rows, onReview, onEdit, onDelete }: { name: string; rows: Row[]; onReview?: (id: number, status: string) => void; onEdit?: (row: Row) => void; onDelete?: (id: number) => void }) {
   const keys = columns[name] || Object.keys(rows[0] || {}).slice(0, 8);
   if (!rows.length) return <p className="muted">No rows yet.</p>;
   return (
@@ -71,19 +86,21 @@ function SimpleTable({ name, rows, onReview }: { name: string; rows: Row[]; onRe
         <thead>
           <tr>
             {keys.map((key) => <th key={key}>{key.replaceAll("_", " ")}</th>)}
-            {onReview ? <th>Review</th> : null}
+            {onReview || onEdit || onDelete ? <th></th> : null}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.id ?? JSON.stringify(row)}>
               {keys.map((key) => <td key={key}>{text(row[key])}</td>)}
-              {onReview && row.status === "pending" ? (
+              {onReview || onEdit || onDelete ? (
                 <td className="row">
-                  <button className="btn" type="button" onClick={() => onReview(row.id, "approved")}>Approve</button>
-                  <button className="btn light" type="button" onClick={() => onReview(row.id, "rejected")}>Reject</button>
+                  {onReview && row.status === "pending" ? <button className="btn" type="button" onClick={() => onReview(row.id, "approved")}>Approve</button> : null}
+                  {onReview && row.status === "pending" ? <button className="btn light" type="button" onClick={() => onReview(row.id, "rejected")}>Reject</button> : null}
+                  {onEdit ? <button className="btn light" type="button" onClick={() => onEdit(row)}>Edit</button> : null}
+                  {onDelete ? <button className="btn danger" type="button" onClick={() => onDelete(row.id)}>Delete</button> : null}
                 </td>
-              ) : onReview ? <td>{row.status}</td> : null}
+              ) : null}
             </tr>
           ))}
         </tbody>
@@ -110,11 +127,13 @@ export default function SectionPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [tick, setTick] = useState(0);
+  const [draft, setDraft] = useState<Row | null>(null);
 
   useEffect(() => {
     setError("");
     setMessage("");
     setReportData(null);
+    setDraft(null);
   }, [name]);
 
   useEffect(() => {
@@ -144,8 +163,23 @@ export default function SectionPage() {
     const payload = body instanceof FormData ? body : JSON.stringify(body);
     const json = await api(path, { method, body: payload });
     setMessage("Saved.");
+    setDraft(null);
     reload();
     return json;
+  }
+
+  async function remove(id: number) {
+    const base = deletePaths[name];
+    if (!base || !window.confirm("Delete this record?")) return;
+    setError("");
+    try {
+      await api(`${base}/${id}`, { method: "DELETE" });
+      setDraft(null);
+      setMessage("Deleted.");
+      reload();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Delete failed");
+    }
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>, path: string, body: Row, method = "POST") {
@@ -179,9 +213,9 @@ export default function SectionPage() {
       {message ? <p>{message}</p> : null}
       <div className={name === "settings" || name === "reports" || name === "import" ? "stack" : "split"}>
         <section className="panel">
-          {name === "reports" ? <ReportView data={reportData} /> : <SimpleTable name={name} rows={rows} onReview={name === "requests" ? review : undefined} />}
+          {name === "reports" ? <ReportView data={reportData} /> : <SimpleTable name={name} rows={rows} onReview={name === "requests" ? review : undefined} onEdit={editPaths.has(name) ? setDraft : undefined} onDelete={deletePaths[name] ? remove : undefined} />}
         </section>
-        <SectionForm name={name} extra={extra} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
+        <SectionForm name={name} extra={extra} draft={draft} clearDraft={() => setDraft(null)} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
       </div>
     </div>
   );
@@ -227,42 +261,54 @@ async function loadSection(name: string): Promise<{ rows: Row[]; extra: Row | nu
 }
 
 function SectionForm({
-  name, extra, onSubmit, send, setReportData, setError, setMessage,
+  name, extra, draft, clearDraft, onSubmit, send, setReportData, setError, setMessage,
 }: {
   name: string;
   extra: Row | null;
+  draft: Row | null;
+  clearDraft: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>, path: string, body: Row, method?: string) => Promise<void>;
   send: (path: string, body: Row | FormData, method?: string) => Promise<Row>;
   setReportData: (data: unknown) => void;
   setError: (value: string) => void;
   setMessage: (value: string) => void;
 }) {
+  function withId(body: Row) {
+    if (draft?.id) body.id = draft.id;
+    return body;
+  }
+  function title(create: string, edit: string) {
+    return <div className="row"><h2>{draft ? edit : create}</h2>{draft ? <button className="btn light" type="button" onClick={clearDraft}>Cancel</button> : null}</div>;
+  }
   if (name === "packages") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-package"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/packages", {
+        return onSubmit(event, "/packages", withId({
           name: form.get("name"),
           duration_type: form.get("duration_type"),
           duration_value: Number(form.get("duration_value")),
           fee: Number(form.get("fee")),
           registration_fee: Number(form.get("registration_fee") || 0),
           freezing_days: Number(form.get("freezing_days") || 0),
-        });
+          is_active: form.get("is_active") === "on",
+          member_limit: draft?.member_limit || undefined,
+        }));
       }}>
-        <h2>New package</h2>
-        <label>Name<input name="name" required /></label>
-        <label>Fee<input name="fee" type="number" min={0} required /></label>
-        <label>Registration fee<input name="registration_fee" type="number" min={0} defaultValue={0} /></label>
-        <label>Length<input name="duration_value" type="number" min={1} defaultValue={1} required /></label>
+        {title("New package", "Edit package")}
+        <label>Name<input name="name" required defaultValue={draft?.name || ""} /></label>
+        <label>Fee<input name="fee" type="number" min={0} required defaultValue={draft?.fee ?? ""} /></label>
+        <label>Registration fee<input name="registration_fee" type="number" min={0} defaultValue={draft?.registration_fee ?? 0} /></label>
+        <label>Length<input name="duration_value" type="number" min={1} defaultValue={draft?.duration_value || 1} required /></label>
         <label>Unit
-          <select name="duration_type" defaultValue="months">
+          <select name="duration_type" defaultValue={draft?.duration_type || "months"}>
             <option value="days">Days</option>
             <option value="weeks">Weeks</option>
             <option value="months">Months</option>
           </select>
         </label>
-        <label>Freeze days<input name="freezing_days" type="number" min={0} defaultValue={0} /></label>
+        <label>Freeze days<input name="freezing_days" type="number" min={0} defaultValue={draft?.freezing_days ?? 0} /></label>
+        <label className="check"><input name="is_active" type="checkbox" defaultChecked={draft ? !!draft.is_active : true} /> Active</label>
         <button className="btn">Save package</button>
       </form>
     );
@@ -296,22 +342,22 @@ function SectionForm({
 
   if (name === "visitors") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-visitor"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/visitors", {
+        return onSubmit(event, "/visitors", withId({
           name: form.get("name"),
           phone: form.get("phone"),
           visitor_type: form.get("visitor_type") || "Day pass",
           fee: form.get("fee") ? Number(form.get("fee")) : undefined,
           payment_mode: form.get("payment_mode"),
-        });
+        }));
       }}>
-        <h2>Walk-in</h2>
-        <label>Name<input name="name" required /></label>
-        <label>Phone<input name="phone" /></label>
-        <label>Type<input name="visitor_type" defaultValue="Day pass" /></label>
-        <label>Fee<input name="fee" type="number" min={0} /></label>
-        <PayMode />
+        {title("Walk-in", "Edit visitor")}
+        <label>Name<input name="name" required defaultValue={draft?.name || ""} /></label>
+        <label>Phone<input name="phone" defaultValue={draft?.phone || ""} /></label>
+        <label>Type<input name="visitor_type" defaultValue={draft?.visitor_type || "Day pass"} /></label>
+        <label>Fee<input name="fee" type="number" min={0} defaultValue={draft?.fee ?? ""} /></label>
+        <PayMode defaultValue={draft?.payment_mode} />
         <button className="btn">Save visitor</button>
       </form>
     );
@@ -319,22 +365,31 @@ function SectionForm({
 
   if (name === "enquiries") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-enquiry"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/enquiries", {
+        return onSubmit(event, "/enquiries", withId({
           name: form.get("name"),
           phone: form.get("phone"),
           source: form.get("source"),
           interest: form.get("interest"),
           notes: form.get("notes"),
-        });
+          status: form.get("status"),
+        }));
       }}>
-        <h2>New enquiry</h2>
-        <label>Name<input name="name" required /></label>
-        <label>Phone<input name="phone" /></label>
-        <label>Source<input name="source" placeholder="Walk-in, phone, Instagram" /></label>
-        <label>Interest<input name="interest" /></label>
-        <label>Notes<textarea name="notes" /></label>
+        {title("New enquiry", "Edit enquiry")}
+        <label>Name<input name="name" required defaultValue={draft?.name || ""} /></label>
+        <label>Phone<input name="phone" defaultValue={draft?.phone || ""} /></label>
+        <label>Source<input name="source" placeholder="Walk-in, phone, Instagram" defaultValue={draft?.source || ""} /></label>
+        <label>Interest<input name="interest" defaultValue={draft?.interest || ""} /></label>
+        <label>Status
+          <select name="status" defaultValue={draft?.status || "new"}>
+            <option value="new">New</option>
+            <option value="contacted">Contacted</option>
+            <option value="converted">Converted</option>
+            <option value="lost">Lost</option>
+          </select>
+        </label>
+        <label>Notes<textarea name="notes" defaultValue={draft?.notes || ""} /></label>
         <button className="btn">Save enquiry</button>
       </form>
     );
@@ -367,19 +422,19 @@ function SectionForm({
 
   if (name === "devices") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-device"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/devices", {
+        return onSubmit(event, "/devices", withId({
           name: form.get("name"),
           serial_number: form.get("serial_number"),
           ip_address: form.get("ip_address"),
-        });
+        }));
       }}>
-        <h2>Register a terminal</h2>
+        {title("Register a terminal", "Edit terminal")}
         <p className="muted">Set the ZKTeco cloud server to {API_ORIGIN}/iclock. The serial here must match the machine. Fingerprints stay on the device.</p>
-        <label>Name<input name="name" required placeholder="Front door" /></label>
-        <label>Serial<input name="serial_number" required /></label>
-        <label>LAN IP<input name="ip_address" placeholder="Optional" /></label>
+        <label>Name<input name="name" required placeholder="Front door" defaultValue={draft?.name || ""} /></label>
+        <label>Serial<input name="serial_number" required defaultValue={draft?.serial_number || ""} /></label>
+        <label>LAN IP<input name="ip_address" placeholder="Optional" defaultValue={draft?.ip_address || ""} /></label>
         <button className="btn">Save device</button>
       </form>
     );
@@ -387,13 +442,13 @@ function SectionForm({
 
   if (name === "services") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-service"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/services", { name: form.get("name"), type: form.get("type") || "personal" });
+        return onSubmit(event, "/services", withId({ name: form.get("name"), type: form.get("type") || "personal" }));
       }}>
-        <h2>Training service</h2>
-        <label>Name<input name="name" required /></label>
-        <label>Type<input name="type" defaultValue="personal" /></label>
+        {title("Training service", "Edit service")}
+        <label>Name<input name="name" required defaultValue={draft?.name || ""} /></label>
+        <label>Type<input name="type" defaultValue={draft?.type || "personal"} /></label>
         <button className="btn">Save service</button>
       </form>
     );
@@ -401,30 +456,30 @@ function SectionForm({
 
   if (name === "sessions") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-session"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/sessions", {
+        return onSubmit(event, "/sessions", withId({
           member_id: Number(form.get("member_id")),
           trainer_id: form.get("trainer_id") ? Number(form.get("trainer_id")) : undefined,
           training_service_id: form.get("training_service_id") ? Number(form.get("training_service_id")) : undefined,
           scheduled_at: form.get("scheduled_at"),
           status: form.get("status"),
           notes: form.get("notes"),
-        });
+        }));
       }}>
-        <h2>Book a session</h2>
-        <MemberSelect members={extra?.members || []} />
+        {title("Book a session", "Edit session")}
+        <MemberSelect members={extra?.members || []} defaultValue={draft?.member_id} />
         <label>Trainer
-          <select name="trainer_id"><option value="">Unassigned</option>{(extra?.users || []).map((user: Row) => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
+          <select name="trainer_id" defaultValue={draft?.trainer_id || ""}><option value="">Unassigned</option>{(extra?.users || []).map((user: Row) => <option key={user.id} value={user.id}>{user.name}</option>)}</select>
         </label>
         <label>Service
-          <select name="training_service_id"><option value="">None</option>{(extra?.services || []).map((service: Row) => <option key={service.id} value={service.id}>{service.name}</option>)}</select>
+          <select name="training_service_id" defaultValue={draft?.training_service_id || ""}><option value="">None</option>{(extra?.services || []).map((service: Row) => <option key={service.id} value={service.id}>{service.name}</option>)}</select>
         </label>
-        <label>When<input name="scheduled_at" type="datetime-local" required /></label>
+        <label>When<input name="scheduled_at" type="datetime-local" required defaultValue={String(draft?.scheduled_at || "").slice(0, 16)} /></label>
         <label>Status
-          <select name="status"><option value="scheduled">Scheduled</option><option value="present">Present</option><option value="absent">Absent</option><option value="cancelled">Cancelled</option></select>
+          <select name="status" defaultValue={draft?.status || "scheduled"}><option value="scheduled">Scheduled</option><option value="present">Present</option><option value="absent">Absent</option><option value="cancelled">Cancelled</option></select>
         </label>
-        <label>Notes<input name="notes" /></label>
+        <label>Notes<input name="notes" defaultValue={draft?.notes || ""} /></label>
         <button className="btn">Save session</button>
       </form>
     );
@@ -432,27 +487,28 @@ function SectionForm({
 
   if (name === "users") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-user"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/users", {
+        const body = withId({
           name: form.get("name"),
           email: form.get("email"),
           phone: form.get("phone"),
-          password: form.get("password"),
           role_id: Number(form.get("role_id")),
           staff_type: form.get("staff_type"),
         });
+        if (form.get("password")) body.password = form.get("password");
+        return onSubmit(event, "/users", body);
       }}>
-        <h2>New staff</h2>
-        <label>Name<input name="name" required /></label>
-        <label>Email<input name="email" type="email" required /></label>
-        <label>Phone<input name="phone" /></label>
-        <label>Password<input name="password" type="password" minLength={8} required /></label>
+        {title("New staff", "Edit staff")}
+        <label>Name<input name="name" required defaultValue={draft?.name || ""} /></label>
+        <label>Email<input name="email" type="email" required defaultValue={draft?.email || ""} /></label>
+        <label>Phone<input name="phone" defaultValue={draft?.phone || ""} /></label>
+        <label>Password<input name="password" type="password" minLength={8} required={!draft} /></label>
         <label>Role
-          <select name="role_id" required>{(extra?.roles || []).map((role: Row) => <option key={role.id} value={role.id}>{role.name}</option>)}</select>
+          <select name="role_id" required defaultValue={draft?.role?.id || ""}>{(extra?.roles || []).map((role: Row) => <option key={role.id} value={role.id}>{role.name}</option>)}</select>
         </label>
         <label>Type
-          <select name="staff_type"><option value="operator">Operator</option><option value="trainer">Trainer</option><option value="admin">Admin</option></select>
+          <select name="staff_type" defaultValue={draft?.staff_type || "operator"}><option value="operator">Operator</option><option value="trainer">Trainer</option><option value="admin">Admin</option></select>
         </label>
         <button className="btn">Save staff</button>
       </form>
@@ -462,22 +518,22 @@ function SectionForm({
   if (name === "roles") {
     const catalog = extra?.catalog || [];
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-role"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/roles", {
+        return onSubmit(event, "/roles", withId({
           name: form.get("name"),
           description: form.get("description"),
           sees_all_branches: form.get("sees_all_branches") === "on",
           permissions: form.getAll("permissions"),
-        });
+        }));
       }}>
-        <h2>New role</h2>
-        <label>Name<input name="name" required /></label>
-        <label>Description<input name="description" /></label>
-        <label className="check"><input name="sees_all_branches" type="checkbox" /> All branches</label>
+        {title("New role", "Edit role")}
+        <label>Name<input name="name" required defaultValue={draft?.name || ""} /></label>
+        <label>Description<input name="description" defaultValue={draft?.description || ""} /></label>
+        <label className="check"><input name="sees_all_branches" type="checkbox" defaultChecked={!!draft?.sees_all_branches} /> All branches</label>
         <div className="stack">
           {catalog.map((item: Row) => (
-            <label className="check" key={item.key}><input type="checkbox" name="permissions" value={item.key} /> {item.label}</label>
+            <label className="check" key={item.key}><input type="checkbox" name="permissions" value={item.key} defaultChecked={Array.isArray(draft?.permissions) && draft.permissions.includes(item.key)} /> {item.label}</label>
           ))}
         </div>
         <button className="btn">Save role</button>
@@ -514,19 +570,19 @@ function SectionForm({
 
   if (name === "banks") {
     return (
-      <form className="panel stack" onSubmit={(event) => {
+      <form className="panel stack" key={draft?.id || "new-bank"} onSubmit={(event) => {
         const form = new FormData(event.currentTarget);
-        return onSubmit(event, "/banks", {
+        return onSubmit(event, "/banks", withId({
           bank_name: form.get("bank_name"),
           account_title: form.get("account_title"),
           account_number: form.get("account_number"),
-        });
+        }));
       }}>
-        <h2>Bank account</h2>
+        {title("Bank account", "Edit account")}
         <p className="muted">Members see these accounts on their payment link. There is no card gateway.</p>
-        <label>Bank<input name="bank_name" required /></label>
-        <label>Title<input name="account_title" required /></label>
-        <label>Number<input name="account_number" required /></label>
+        <label>Bank<input name="bank_name" required defaultValue={draft?.bank_name || ""} /></label>
+        <label>Title<input name="account_title" required defaultValue={draft?.account_title || ""} /></label>
+        <label>Number<input name="account_number" required defaultValue={draft?.account_number || ""} /></label>
         <button className="btn">Save account</button>
       </form>
     );
@@ -684,20 +740,20 @@ function SectionForm({
   return null;
 }
 
-function MemberSelect({ members }: { members: Row[] }) {
+function MemberSelect({ members, defaultValue }: { members: Row[]; defaultValue?: number }) {
   return (
     <label>Member
-      <select name="member_id" required>
+      <select name="member_id" required defaultValue={defaultValue || ""}>
         {members.map((member) => <option key={member.id} value={member.id}>{member.membership_no} · {member.name}</option>)}
       </select>
     </label>
   );
 }
 
-function PayMode() {
+function PayMode({ defaultValue }: { defaultValue?: string }) {
   return (
     <label>Mode
-      <select name="payment_mode">
+      <select name="payment_mode" defaultValue={defaultValue || "cash"}>
         <option value="cash">Cash</option>
         <option value="bank">Bank</option>
         <option value="card">Card</option>

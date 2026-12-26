@@ -1,11 +1,12 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { api, Row } from "@/lib/api";
 
 export default function MemberDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [member, setMember] = useState<Row | null>(null);
   const [error, setError] = useState("");
 
@@ -93,11 +94,52 @@ export default function MemberDetailPage() {
             <label>Note<input name="note" /></label>
             <button className="btn">Save fee</button>
           </form>
+          <form className="panel stack" onSubmit={async (event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            setError("");
+            try {
+              await api(`/members/${member.id}`, {
+                method: "PATCH",
+                body: JSON.stringify({
+                  name: form.get("name"),
+                  phone: form.get("phone"),
+                  gender: form.get("gender"),
+                  notes: form.get("notes"),
+                }),
+              });
+              await load();
+            } catch (caught) {
+              setError(caught instanceof Error ? caught.message : "Could not save the member");
+            }
+          }}>
+            <h2>Edit member</h2>
+            <label>Name<input name="name" required defaultValue={member.name} /></label>
+            <label>Phone<input name="phone" required defaultValue={member.phone || ""} /></label>
+            <label>Gender
+              <select name="gender" defaultValue={member.gender || "male"}>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label>Notes<textarea name="notes" defaultValue={member.notes || ""} /></label>
+            <button className="btn">Save member</button>
+          </form>
           <div className="panel row">
             <button className="btn light" onClick={() => action(`/members/${member.id}/activate`)}>Activate</button>
             <button className="btn light" onClick={() => action(`/members/${member.id}/deactivate`)}>Deactivate</button>
             <button className="btn light" onClick={() => action(`/members/${member.id}/freeze`, { days: 15 })}>Freeze 15 days</button>
             <button className="btn light" onClick={() => action(`/members/${member.id}/unfreeze`)}>Unfreeze</button>
+            <button className="btn danger" onClick={async () => {
+              if (!window.confirm(`Delete ${member.name}?`)) return;
+              try {
+                await api(`/members/${member.id}`, { method: "DELETE" });
+                router.push("/desk/members");
+              } catch (caught) {
+                setError(caught instanceof Error ? caught.message : "Could not delete the member");
+              }
+            }}>Delete</button>
           </div>
         </div>
       </div>
