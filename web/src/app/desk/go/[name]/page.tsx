@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import { Modal } from "@/components/Modal";
+import { askConfirm } from "@/components/ConfirmHost";
 import { API_ORIGIN, api, Row } from "@/lib/api";
 
 const titles: Record<string, string> = {
@@ -128,12 +130,14 @@ export default function SectionPage() {
   const [message, setMessage] = useState("");
   const [tick, setTick] = useState(0);
   const [draft, setDraft] = useState<Row | null>(null);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     setError("");
     setMessage("");
     setReportData(null);
     setDraft(null);
+    setAdding(false);
   }, [name]);
 
   useEffect(() => {
@@ -164,13 +168,14 @@ export default function SectionPage() {
     const json = await api(path, { method, body: payload });
     setMessage("Saved.");
     setDraft(null);
+    setAdding(false);
     reload();
     return json;
   }
 
   async function remove(id: number) {
     const base = deletePaths[name];
-    if (!base || !window.confirm("Delete this record?")) return;
+    if (!base || !(await askConfirm("Delete this record?"))) return;
     setError("");
     try {
       await api(`${base}/${id}`, { method: "DELETE" });
@@ -201,6 +206,14 @@ export default function SectionPage() {
 
   if (!titles[name]) return <p>This section is not on the desk.</p>;
 
+  const modalNames = new Set(["packages", "fees", "visitors", "enquiries", "attendance", "devices", "services", "sessions", "users", "roles", "petty", "banks", "settings"]);
+  const formOpen = modalNames.has(name) && (adding || draft !== null);
+
+  function closeForm() {
+    setDraft(null);
+    setAdding(false);
+  }
+
   return (
     <div>
       <div className="top">
@@ -208,15 +221,32 @@ export default function SectionPage() {
           <p className="muted">Desk</p>
           <h1>{titles[name]}</h1>
         </div>
+        {modalNames.has(name) ? (
+          <button className="btn" type="button" onClick={() => { setDraft(null); setAdding(true); }}>{name === "settings" ? "Edit branch" : "Add"}</button>
+        ) : null}
       </div>
-      {error ? <p className="error">{error}</p> : null}
+      {error && !formOpen ? <p className="error">{error}</p> : null}
       {message ? <p>{message}</p> : null}
-      <div className={name === "settings" || name === "reports" || name === "import" ? "stack" : "split"}>
+      <div className={name === "reports" || name === "import" ? "stack" : ""}>
         <section className="panel">
-          {name === "reports" ? <ReportView data={reportData} /> : <SimpleTable name={name} rows={rows} onReview={name === "requests" ? review : undefined} onEdit={editPaths.has(name) ? setDraft : undefined} onDelete={deletePaths[name] ? remove : undefined} />}
+          {name === "reports" ? <ReportView data={reportData} /> : name === "settings" ? (
+            <div className="stack">
+              <h2>{extra?.gym?.name || "Branch settings"}</h2>
+              <p>{extra?.gym?.city || "—"} · {extra?.gym?.phone || "No phone"}</p>
+              <p className="muted">{extra?.branches?.[0]?.name || "No branch yet"} · Visitor fee {extra?.branches?.[0]?.visitor_fee ?? "—"}</p>
+            </div>
+          ) : (
+            <SimpleTable name={name} rows={rows} onReview={name === "requests" ? review : undefined} onEdit={editPaths.has(name) ? (row) => { setAdding(false); setDraft(row); } : undefined} onDelete={deletePaths[name] ? remove : undefined} />
+          )}
         </section>
-        <SectionForm name={name} extra={extra} draft={draft} clearDraft={() => setDraft(null)} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
+        {name === "reports" || name === "import" ? (
+          <SectionForm name={name} extra={extra} draft={draft} clearDraft={closeForm} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
+        ) : null}
       </div>
+      <Modal open={formOpen} title={draft ? `Edit ${titles[name].toLowerCase()}` : titles[name]} onClose={closeForm}>
+        {error ? <p className="error">{error}</p> : null}
+        <SectionForm name={name} extra={extra} draft={draft} clearDraft={closeForm} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
+      </Modal>
     </div>
   );
 }

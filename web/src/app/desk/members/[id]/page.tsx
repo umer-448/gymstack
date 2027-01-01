@@ -2,12 +2,16 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
+import { Modal } from "@/components/Modal";
+import { askConfirm } from "@/components/ConfirmHost";
 import { api, Row } from "@/lib/api";
 
 export default function MemberDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [member, setMember] = useState<Row | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [collecting, setCollecting] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -32,15 +36,25 @@ export default function MemberDetailPage() {
   async function collect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    await action("/fees", {
-      member_id: Number(params.id),
-      package_id: member?.package?.id,
-      amount: form.get("amount") ? Number(form.get("amount")) : undefined,
-      payment_mode: form.get("payment_mode"),
-      note: form.get("note"),
-      period_month: Number(form.get("month")),
-      period_year: Number(form.get("year")),
-    });
+    setError("");
+    try {
+      await api("/fees", {
+        method: "POST",
+        body: JSON.stringify({
+          member_id: Number(params.id),
+          package_id: member?.package?.id,
+          amount: form.get("amount") ? Number(form.get("amount")) : undefined,
+          payment_mode: form.get("payment_mode"),
+          note: form.get("note"),
+          period_month: Number(form.get("month")),
+          period_year: Number(form.get("year")),
+        }),
+      });
+      setCollecting(false);
+      await load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Action failed");
+    }
   }
 
   if (!member) return <p>{error || "Loading member…"}</p>;
@@ -56,9 +70,11 @@ export default function MemberDetailPage() {
           <span className={member.is_locked ? "pill bad" : "pill good"}>{member.is_locked ? "Door locked" : "Door open"}</span>
           <span className="pill">{member.status}</span>
           <span className="pill">{member.is_synced ? "Synced" : "Not on device"}</span>
+          <button className="btn" type="button" onClick={() => setCollecting(true)}>Collect fee</button>
+          <button className="btn light" type="button" onClick={() => setEditing(true)}>Edit</button>
         </div>
       </div>
-      {error ? <p className="error">{error}</p> : null}
+      {error && !editing && !collecting ? <p className="error">{error}</p> : null}
       <div className="split">
         <section className="panel">
           <p>Phone {member.phone} · Due {member.due_date || "—"} · Package {member.package?.name || "—"}</p>
@@ -82,67 +98,70 @@ export default function MemberDetailPage() {
             </tbody>
           </table>
         </section>
-        <div style={{ display: "grid", gap: 12 }}>
-          <form className="panel" onSubmit={collect} style={{ display: "grid", gap: 8 }}>
-            <h2>Collect fee</h2>
-            <label>Amount<input name="amount" type="number" placeholder={String(member.package?.fee || member.monthly_fee)} /></label>
-            <label>Month<input name="month" type="number" min={1} max={12} defaultValue={new Date().getMonth() + 1} /></label>
-            <label>Year<input name="year" type="number" defaultValue={new Date().getFullYear()} /></label>
-            <label>Mode
-              <select name="payment_mode"><option value="cash">Cash</option><option value="bank">Bank</option><option value="online">Online</option></select>
-            </label>
-            <label>Note<input name="note" /></label>
-            <button className="btn">Save fee</button>
-          </form>
-          <form className="panel stack" onSubmit={async (event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            setError("");
+        <div className="panel row">
+          <button className="btn light" onClick={() => action(`/members/${member.id}/activate`)}>Activate</button>
+          <button className="btn light" onClick={() => action(`/members/${member.id}/deactivate`)}>Deactivate</button>
+          <button className="btn light" onClick={() => action(`/members/${member.id}/freeze`, { days: 15 })}>Freeze 15 days</button>
+          <button className="btn light" onClick={() => action(`/members/${member.id}/unfreeze`)}>Unfreeze</button>
+          <button className="btn danger" onClick={async () => {
+            if (!(await askConfirm(`Delete ${member.name}?`))) return;
             try {
-              await api(`/members/${member.id}`, {
-                method: "PATCH",
-                body: JSON.stringify({
-                  name: form.get("name"),
-                  phone: form.get("phone"),
-                  gender: form.get("gender"),
-                  notes: form.get("notes"),
-                }),
-              });
-              await load();
+              await api(`/members/${member.id}`, { method: "DELETE" });
+              router.push("/desk/members");
             } catch (caught) {
-              setError(caught instanceof Error ? caught.message : "Could not save the member");
+              setError(caught instanceof Error ? caught.message : "Could not delete the member");
             }
-          }}>
-            <h2>Edit member</h2>
-            <label>Name<input name="name" required defaultValue={member.name} /></label>
-            <label>Phone<input name="phone" required defaultValue={member.phone || ""} /></label>
-            <label>Gender
-              <select name="gender" defaultValue={member.gender || "male"}>
-                <option value="male">Male</option>
-                <option value="female">Female</option>
-                <option value="other">Other</option>
-              </select>
-            </label>
-            <label>Notes<textarea name="notes" defaultValue={member.notes || ""} /></label>
-            <button className="btn">Save member</button>
-          </form>
-          <div className="panel row">
-            <button className="btn light" onClick={() => action(`/members/${member.id}/activate`)}>Activate</button>
-            <button className="btn light" onClick={() => action(`/members/${member.id}/deactivate`)}>Deactivate</button>
-            <button className="btn light" onClick={() => action(`/members/${member.id}/freeze`, { days: 15 })}>Freeze 15 days</button>
-            <button className="btn light" onClick={() => action(`/members/${member.id}/unfreeze`)}>Unfreeze</button>
-            <button className="btn danger" onClick={async () => {
-              if (!window.confirm(`Delete ${member.name}?`)) return;
-              try {
-                await api(`/members/${member.id}`, { method: "DELETE" });
-                router.push("/desk/members");
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "Could not delete the member");
-              }
-            }}>Delete</button>
-          </div>
+          }}>Delete</button>
         </div>
       </div>
+      <Modal open={collecting} title="Collect fee" onClose={() => setCollecting(false)}>
+        {error ? <p className="error">{error}</p> : null}
+        <form className="stack" onSubmit={collect}>
+          <label>Amount<input name="amount" type="number" placeholder={String(member.package?.fee || member.monthly_fee)} /></label>
+          <label>Month<input name="month" type="number" min={1} max={12} defaultValue={new Date().getMonth() + 1} /></label>
+          <label>Year<input name="year" type="number" defaultValue={new Date().getFullYear()} /></label>
+          <label>Mode
+            <select name="payment_mode"><option value="cash">Cash</option><option value="bank">Bank</option><option value="online">Online</option></select>
+          </label>
+          <label>Note<input name="note" /></label>
+          <button className="btn">Save fee</button>
+        </form>
+      </Modal>
+      <Modal open={editing} title="Edit member" onClose={() => setEditing(false)}>
+        {error ? <p className="error">{error}</p> : null}
+        <form className="stack" onSubmit={async (event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          setError("");
+          try {
+            await api(`/members/${member.id}`, {
+              method: "PATCH",
+              body: JSON.stringify({
+                name: form.get("name"),
+                phone: form.get("phone"),
+                gender: form.get("gender"),
+                notes: form.get("notes"),
+              }),
+            });
+            setEditing(false);
+            await load();
+          } catch (caught) {
+            setError(caught instanceof Error ? caught.message : "Could not save the member");
+          }
+        }}>
+          <label>Name<input name="name" required defaultValue={member.name} /></label>
+          <label>Phone<input name="phone" required defaultValue={member.phone || ""} /></label>
+          <label>Gender
+            <select name="gender" defaultValue={member.gender || "male"}>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <label>Notes<textarea name="notes" defaultValue={member.notes || ""} /></label>
+          <button className="btn">Save member</button>
+        </form>
+      </Modal>
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { ConfirmHost } from "@/components/ConfirmHost";
 import { clearSession, currentUser, Row } from "@/lib/api";
 
 type Item = [string, string];
@@ -69,9 +70,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
       <button className="backdrop" type="button" aria-label="Close menu" onClick={toggleNav} />
       <aside className="side">
         <div className="side-head">
-          <div>
-            <div className="brand">Gym<span>Stack</span></div>
-            <div className="muted">{user.gym?.name || "Platform"}</div>
+          <div className="row" style={{ alignItems: "center" }}>
+            {user.gym?.logo_url ? <img className="logo" src={user.gym.logo_url} alt="" /> : null}
+            <div>
+              <div className="brand">Gym<span>Stack</span></div>
+              <div className="muted">{user.gym?.name || "Platform"}</div>
+            </div>
           </div>
           <button className="icon" type="button" onClick={toggleNav} aria-label="Close menu">×</button>
         </div>
@@ -84,7 +88,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {group.items.length > 1 ? (
                   <button className="nav-label" type="button" onClick={() => setOpened((value) => ({ ...value, [group.label]: !shown }))}>
                     <span>{group.label}</span>
-                    <span>{shown ? "−" : "+"}</span>
+                    <span className={shown ? "chevron open" : "chevron"} aria-hidden="true" />
                   </button>
                 ) : null}
                 {shown ? (
@@ -111,6 +115,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <Link href="/account">{user.name}</Link>
         </div>
         {children}
+        <ConfirmHost />
       </main>
     </div>
   );

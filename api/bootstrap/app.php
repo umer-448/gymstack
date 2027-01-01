@@ -20,6 +20,7 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->redirectGuestsTo(fn () => null);
         $middleware->alias([
             'platform' => EnsurePlatform::class,
             'gym.license' => EnsureGymLicense::class,

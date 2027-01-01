@@ -138,6 +138,11 @@ class GymProvisioner
         return $slug;
     }
 
+    public function branchCodeFor(string $name): string
+    {
+        return $this->branchCode($name);
+    }
+
     private function branchCode(string $name): string
     {
         $prefix = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', $name) ?: 'GYM', 0, 4));

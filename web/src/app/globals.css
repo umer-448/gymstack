@@ -104,6 +104,36 @@ textarea { min-height: 80px; }
 .table-wrap { overflow: auto; }
 label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); }
 .hero { max-width: 760px; margin: 10vh auto; padding: 24px; }
+.modal-back {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(27, 25, 20, 0.45);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.modal {
+  width: min(720px, 100%);
+  max-height: min(92vh, 860px);
+  overflow: auto;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 18px;
+}
+.modal .panel { background: transparent; border: 0; padding: 0; }
+.chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  display: inline-block;
+}
+.chevron.open { transform: rotate(45deg); }
+.logo { width: 42px; height: 42px; object-fit: cover; border-radius: 10px; background: white; }
+.logo.tiny { width: 28px; height: 28px; }
 @media (max-width: 900px) {
   .shell, .shell.closed, .shell.open { grid-template-columns: 1fr; }
   .grid, .split { grid-template-columns: 1fr; }

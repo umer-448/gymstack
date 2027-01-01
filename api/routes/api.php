@@ -23,13 +23,17 @@ Route::prefix('v1')->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
 
         Route::middleware('platform')->prefix('platform')->group(function () {
+            Route::get('overview', [PlatformController::class, 'overview']);
             Route::get('plans', [PlatformController::class, 'plans']);
             Route::post('plans', [PlatformController::class, 'savePlan']);
             Route::get('gyms', [PlatformController::class, 'gyms']);
             Route::post('gyms', [PlatformController::class, 'storeGym']);
             Route::get('gyms/{gym}', [PlatformController::class, 'showGym']);
-            Route::patch('gyms/{gym}', [PlatformController::class, 'updateGym']);
+            Route::match(['post', 'patch'], 'gyms/{gym}', [PlatformController::class, 'updateGym']);
             Route::delete('gyms/{gym}', [PlatformController::class, 'destroyGym']);
+            Route::post('gyms/{gym}/branches', [PlatformController::class, 'storeBranch']);
+            Route::patch('gyms/{gym}/branches/{branch}', [PlatformController::class, 'updateBranch']);
+            Route::delete('gyms/{gym}/branches/{branch}', [PlatformController::class, 'destroyBranch']);
             Route::delete('plans/{plan}', [PlatformController::class, 'destroyPlan']);
         });
 

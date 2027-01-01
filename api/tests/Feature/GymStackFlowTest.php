@@ -9,7 +9,9 @@ use App\Models\Role;
 use App\Models\User;
 use App\Support\PermissionCatalog;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class GymStackFlowTest extends TestCase
@@ -290,6 +292,95 @@ class GymStackFlowTest extends TestCase
         $this->token($admin)->deleteJson('/api/v1/packages/'.$package->json('data.id'))->assertOk();
         $this->token($owner)->deleteJson('/api/v1/platform/gyms/'.$gymId)->assertOk();
         $this->assertDatabaseMissing('gyms', ['id' => $gymId]);
+    }
+
+    public function test_inactive_gym_logo_branches_and_monthly_money(): void
+    {
+        Storage::fake('public');
+        PermissionCatalog::sync();
+        $this->get('/api/v1/platform/overview')->assertUnauthorized();
+        $plan = Plan::query()->create([
+            'name' => 'Multi',
+            'slug' => 'multi-branch',
+            'max_branches' => 2,
+            'max_members' => 1000,
+            'max_staff' => 10,
+            'monthly_price' => 5000,
+            'is_active' => true,
+        ]);
+        User::query()->create([
+            'name' => 'Owner',
+            'email' => 'owner-money@gymstack.test',
+            'password' => 'GymStack@123',
+            'is_platform' => true,
+            'is_active' => true,
+            'staff_type' => 'platform',
+        ]);
+        $owner = $this->postJson('/api/v1/auth/login', [
+            'email' => 'owner-money@gymstack.test',
+            'password' => 'GymStack@123',
+        ])->assertOk()->json('data.token');
+
+        $created = $this->token($owner)->post('/api/v1/platform/gyms', [
+            'name' => 'Logo Gym',
+            'city' => 'Karachi',
+            'plan_id' => $plan->id,
+            'branch_name' => 'Clifton',
+            'admin_name' => 'Logo Admin',
+            'admin_email' => 'logo-admin@gymstack.test',
+            'admin_password' => 'Secretpass1',
+            'admin_phone' => '03001234567',
+            'mark_paid' => '1',
+            'is_active' => '0',
+            'logo' => UploadedFile::fake()->image('logo.png', 64, 64),
+        ])->assertCreated();
+        $gymId = $created->json('data.gym.id');
+        $this->assertFalse($created->json('data.gym.is_active'));
+        $this->assertNotNull($created->json('data.gym.logo_url'));
+
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'logo-admin@gymstack.test',
+            'password' => 'Secretpass1',
+        ])->assertStatus(422);
+
+        $this->token($owner)->patchJson('/api/v1/platform/gyms/'.$gymId, [
+            'is_active' => true,
+            'admin_name' => 'Logo Admin',
+            'admin_email' => 'logo-admin@gymstack.test',
+        ])->assertOk()->assertJsonPath('data.is_active', true);
+
+        $login = $this->postJson('/api/v1/auth/login', [
+            'email' => 'logo-admin@gymstack.test',
+            'password' => 'Secretpass1',
+        ])->assertOk();
+        $this->assertStringContainsString('/storage/logos/', (string) $login->json('data.user.gym.logo_url'));
+
+        $this->token($owner)->getJson('/api/v1/platform/gyms/'.$gymId)
+            ->assertOk()
+            ->assertJsonPath('data.admin.email', 'logo-admin@gymstack.test')
+            ->assertJsonPath('data.finance.fees_this_month', 0);
+
+        $this->token($owner)->getJson('/api/v1/platform/overview')
+            ->assertOk()
+            ->assertJsonPath('data.gyms', 1)
+            ->assertJsonPath('data.rows.0.name', 'Logo Gym');
+
+        $second = $this->token($owner)->postJson('/api/v1/platform/gyms/'.$gymId.'/branches', [
+            'name' => 'DHA',
+        ])->assertCreated();
+        $this->token($owner)->postJson('/api/v1/platform/gyms/'.$gymId.'/branches', [
+            'name' => 'Too many',
+        ])->assertStatus(422);
+        $this->token($owner)->deleteJson('/api/v1/platform/gyms/'.$gymId.'/branches/'.$second->json('data.id'))->assertOk();
+        $this->token($owner)->deleteJson('/api/v1/platform/gyms/'.$gymId.'/branches/'.$created->json('data.branch.id'))->assertStatus(422);
+
+        $this->token($owner)->patchJson('/api/v1/platform/gyms/'.$gymId, [
+            'is_active' => false,
+        ])->assertOk();
+        $this->postJson('/api/v1/auth/login', [
+            'email' => 'logo-admin@gymstack.test',
+            'password' => 'Secretpass1',
+        ])->assertStatus(422);
     }
 
     private function token(string $token): static

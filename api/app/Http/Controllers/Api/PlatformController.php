@@ -3,14 +3,19 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
+use App\Models\Fee;
 use App\Models\Gym;
 use App\Models\GymSubscription;
 use App\Models\Member;
 use App\Models\Plan;
+use App\Models\User;
+use App\Models\Visitor;
 use App\Services\ActivityLogger;
 use App\Services\GymProvisioner;
 use Dedoc\Scramble\Attributes\Group;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
 #[Group('Platform', weight: 1)]
@@ -100,9 +105,21 @@ class PlatformController extends Controller
             'admin_password' => ['required', 'string', 'min:8'],
             'admin_phone' => ['nullable', 'string', 'max:40'],
             'mark_paid' => ['nullable', 'boolean'],
+            'logo' => ['nullable', 'image', 'max:4096'],
         ]);
 
+        $data['mark_paid'] = $request->boolean('mark_paid');
         $made = $this->provisioner->create($data);
+        if ($request->exists('is_active')) {
+            $made['gym']->is_active = $request->boolean('is_active');
+        }
+        if ($request->hasFile('logo')) {
+            $made['gym']->logo_path = $request->file('logo')->store('logos', 'public');
+        }
+        if ($made['gym']->isDirty()) {
+            $made['gym']->save();
+        }
+        $made['gym']->refresh();
         $this->activity->log($request->user(), 'gym.created', 'Opened gym '.$made['gym']->name, 'gym', $made['gym']->id);
 
         return response()->json([
@@ -121,11 +138,15 @@ class PlatformController extends Controller
     {
         $gym->load('plan', 'branches', 'subscriptions.plan');
 
+        $admin = $this->gymAdmin($gym);
+
         return response()->json([
             'data' => [
                 'gym' => $gym->toApi(),
                 'branches' => $gym->branches->map->toApi()->values(),
                 'subscriptions' => $gym->subscriptions->map->toApi()->values(),
+                'admin' => $admin?->toApi(),
+                'finance' => $this->gymFinance($gym),
             ],
         ]);
     }
@@ -148,6 +169,11 @@ class PlatformController extends Controller
             'amount' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string'],
             'lock_defaulters' => ['nullable', 'boolean'],
+            'admin_name' => ['nullable', 'string', 'max:160'],
+            'admin_email' => ['nullable', 'email'],
+            'admin_password' => ['nullable', 'string', 'min:8'],
+            'admin_phone' => ['nullable', 'string', 'max:40'],
+            'logo' => ['nullable', 'image', 'max:4096'],
         ]);
 
         foreach (['name', 'phone', 'email', 'city', 'address'] as $field) {
@@ -155,31 +181,164 @@ class PlatformController extends Controller
                 $gym->{$field} = $data[$field];
             }
         }
-        if (array_key_exists('is_active', $data)) {
-            $gym->is_active = (bool) $data['is_active'];
+        if ($request->exists('is_active')) {
+            $gym->is_active = $request->boolean('is_active');
         }
         if (! empty($data['plan_id'])) {
             $gym->plan_id = $data['plan_id'];
         }
         if (! empty($data['license_ends_at'])) {
-            $gym->license_ends_at = $data['license_ends_at'];
-            GymSubscription::query()->create([
-                'gym_id' => $gym->id,
-                'plan_id' => $gym->plan_id,
-                'status' => 'active',
-                'starts_on' => today()->toDateString(),
-                'ends_on' => $data['license_ends_at'],
-                'amount' => $data['amount'] ?? 0,
-                'paid_on' => ($data['mark_paid'] ?? false) ? today()->toDateString() : null,
-                'notes' => $data['notes'] ?? 'License updated from the platform.',
-            ]);
+            $next = Carbon::parse($data['license_ends_at'])->toDateString();
+            $changed = $gym->license_ends_at?->toDateString() !== $next;
+            $gym->license_ends_at = $next;
+            if ($changed || $request->boolean('mark_paid') || $request->filled('amount')) {
+                GymSubscription::query()->create([
+                    'gym_id' => $gym->id,
+                    'plan_id' => $gym->plan_id,
+                    'status' => 'active',
+                    'starts_on' => today()->toDateString(),
+                    'ends_on' => $next,
+                    'amount' => $data['amount'] ?? 0,
+                    'paid_on' => $request->boolean('mark_paid') ? today()->toDateString() : null,
+                    'notes' => $data['notes'] ?? 'License updated from the platform.',
+                ]);
+            }
         }
-        if (array_key_exists('lock_defaulters', $data)) {
-            $gym->lock_defaulters = (bool) $data['lock_defaulters'];
+        if ($request->exists('lock_defaulters')) {
+            $gym->lock_defaulters = $request->boolean('lock_defaulters');
+        }
+        if ($request->hasFile('logo')) {
+            $gym->logo_path = $request->file('logo')->store('logos', 'public');
         }
         $gym->save();
+        $this->saveAdmin($gym, $data);
 
         return response()->json(['data' => $gym->fresh('plan')->toApi()]);
+    }
+
+    /**
+     * Money collected this month and dues still open, for every gym.
+     */
+    public function overview()
+    {
+        $gyms = Gym::query()->with('plan')->withCount('branches')->orderBy('name')->get();
+        $rows = $gyms->map(fn (Gym $gym) => array_merge([
+            'id' => $gym->id,
+            'name' => $gym->name,
+            'city' => $gym->city,
+            'is_active' => $gym->is_active,
+            'logo_url' => $gym->toApi()['logo_url'],
+            'plan' => $gym->plan?->name,
+            'plan_price' => (float) ($gym->plan->monthly_price ?? 0),
+            'branches' => $gym->branches_count,
+            'license_ends_at' => $gym->license_ends_at?->toDateString(),
+        ], $this->gymFinance($gym)));
+
+        return response()->json(['data' => [
+            'gyms' => $gyms->count(),
+            'active_gyms' => $gyms->where('is_active', true)->count(),
+            'fees_this_month' => round((float) $rows->sum('fees_this_month'), 2),
+            'outstanding' => round((float) $rows->sum('outstanding'), 2),
+            'rows' => $rows->values(),
+        ]]);
+    }
+
+    public function storeBranch(Request $request, Gym $gym)
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'address' => ['nullable', 'string', 'max:255'],
+            'visitor_fee' => ['nullable', 'numeric', 'min:0'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+        $gym->loadMissing('plan');
+        if ($gym->plan && $gym->branches()->count() >= $gym->plan->max_branches) {
+            abort(422, 'This plan has no room for another branch.');
+        }
+        $branch = Branch::query()->create([
+            'gym_id' => $gym->id,
+            'name' => $data['name'],
+            'code' => $this->provisioner->branchCodeFor($data['name']),
+            'phone' => $data['phone'] ?? null,
+            'address' => $data['address'] ?? null,
+            'visitor_fee' => $data['visitor_fee'] ?? 0,
+            'lock_defaulters' => true,
+            'is_active' => $request->exists('is_active') ? $request->boolean('is_active') : true,
+            'invoice_name' => $gym->name,
+            'opens_at' => '06:00',
+            'closes_at' => '23:00',
+        ]);
+
+        return response()->json(['data' => $branch->toApi()], 201);
+    }
+
+    public function updateBranch(Request $request, Gym $gym, Branch $branch)
+    {
+        abort_unless((int) $branch->gym_id === (int) $gym->id, 404);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'address' => ['nullable', 'string', 'max:255'],
+            'visitor_fee' => ['nullable', 'numeric', 'min:0'],
+            'is_active' => ['nullable', 'boolean'],
+        ]);
+        $branch->fill([
+            'name' => $data['name'],
+            'phone' => $data['phone'] ?? null,
+            'address' => $data['address'] ?? null,
+            'visitor_fee' => $data['visitor_fee'] ?? $branch->visitor_fee,
+            'is_active' => $request->exists('is_active') ? $request->boolean('is_active') : $branch->is_active,
+        ]);
+        $branch->save();
+
+        return response()->json(['data' => $branch->toApi()]);
+    }
+
+    public function destroyBranch(Gym $gym, Branch $branch)
+    {
+        abort_unless((int) $branch->gym_id === (int) $gym->id, 404);
+        abort_if($gym->branches()->count() <= 1, 422, 'A gym needs at least one branch.');
+        $branch->delete();
+
+        return response()->json(['data' => ['deleted' => true]]);
+    }
+
+    private function gymAdmin(Gym $gym): ?User
+    {
+        return User::query()->where('gym_id', $gym->id)->where('staff_type', 'admin')->orderBy('id')->first();
+    }
+
+    private function saveAdmin(Gym $gym, array $data): void
+    {
+        $admin = $this->gymAdmin($gym);
+        if (! $admin || empty($data['admin_name'])) {
+            return;
+        }
+        if (User::query()->where('email', $data['admin_email'] ?? $admin->email)->whereKeyNot($admin->id)->exists()) {
+            abort(422, 'That admin email is already used.');
+        }
+        $admin->name = $data['admin_name'];
+        $admin->email = $data['admin_email'] ?? $admin->email;
+        $admin->phone = $data['admin_phone'] ?? $admin->phone;
+        if (! empty($data['admin_password'])) {
+            $admin->password = $data['admin_password'];
+        }
+        $admin->save();
+    }
+
+    private function gymFinance(Gym $gym): array
+    {
+        $start = now()->startOfMonth();
+        $today = today()->toDateString();
+
+        return [
+            'members' => Member::query()->where('gym_id', $gym->id)->count(),
+            'defaulters' => Member::query()->where('gym_id', $gym->id)->where('status', 'active')->whereDate('due_date', '<', $today)->count(),
+            'fees_this_month' => round((float) Fee::query()->where('gym_id', $gym->id)->where('status', 'paid')->where('paid_at', '>=', $start)->sum('net_amount'), 2),
+            'outstanding' => round((float) Member::query()->where('gym_id', $gym->id)->where('status', 'active')->whereDate('due_date', '<', $today)->sum('monthly_fee'), 2),
+            'visitor_fees_this_month' => round((float) Visitor::query()->where('gym_id', $gym->id)->whereDate('visited_on', '>=', $start->toDateString())->sum('fee'), 2),
+        ];
     }
 
     /**

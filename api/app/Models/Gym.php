@@ -85,6 +85,9 @@ class Gym extends Model
             'license_starts_at' => $this->license_starts_at?->toDateString(),
             'license_ends_at' => $this->license_ends_at?->toDateString(),
             'license_expired' => $this->licenseExpired(),
+            'logo_url' => $this->logo_path
+                ? rtrim((string) config('app.url'), '/').'/storage/'.$this->logo_path
+                : null,
             'settings' => $this->settings ?? [],
             'plan' => $this->relationLoaded('plan') && $this->plan ? $this->plan->toApi() : null,
             'plan_id' => $this->plan_id,
