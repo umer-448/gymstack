@@ -44,7 +44,7 @@ Route::prefix('v1')->group(function () {
             Route::get('members', [MemberController::class, 'index'])->middleware('permission:members.view');
             Route::post('members', [MemberController::class, 'store'])->middleware('permission:members.manage');
             Route::get('members/{member}', [MemberController::class, 'show'])->middleware('permission:members.view');
-            Route::patch('members/{member}', [MemberController::class, 'update'])->middleware('permission:members.manage');
+            Route::match(['post', 'patch'], 'members/{member}', [MemberController::class, 'update'])->middleware('permission:members.manage');
             Route::delete('members/{member}', [MemberController::class, 'destroy'])->middleware('permission:members.manage');
             Route::post('members/{member}/activate', [MemberController::class, 'activate'])->middleware('permission:members.manage');
             Route::post('members/{member}/deactivate', [MemberController::class, 'deactivate'])->middleware('permission:members.manage');

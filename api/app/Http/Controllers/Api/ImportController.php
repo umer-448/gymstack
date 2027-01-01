@@ -31,9 +31,11 @@ class ImportController extends Controller
      */
     public function index(Request $request)
     {
-        $rows = ImportBatch::query()->where('gym_id', $this->gymId($request))->latest()->limit(20)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            ImportBatch::query()->where('gym_id', $this->gymId($request))->latest(),
+            $request,
+            fn (ImportBatch $batch) => $batch->toApi(),
+        ));
     }
 
     /**

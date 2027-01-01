@@ -29,11 +29,13 @@ class PlatformController extends Controller
     /**
      * List subscription plans. Price is recorded only. No card gateway is used.
      */
-    public function plans()
+    public function plans(Request $request)
     {
-        return response()->json([
-            'data' => Plan::query()->orderBy('monthly_price')->get()->map->toApi()->values(),
-        ]);
+        return response()->json($this->pagePayload(
+            Plan::query()->orderBy('monthly_price'),
+            $request,
+            fn (Plan $plan) => $plan->toApi(),
+        ));
     }
 
     /**
@@ -72,19 +74,19 @@ class PlatformController extends Controller
     /**
      * Gyms on this platform.
      */
-    public function gyms()
+    public function gyms(Request $request)
     {
-        $gyms = Gym::query()->with('plan')->withCount('branches')->latest()->get();
-
-        return response()->json([
-            'data' => $gyms->map(function (Gym $gym) {
+        return response()->json($this->pagePayload(
+            Gym::query()->with('plan')->withCount('branches')->latest(),
+            $request,
+            function (Gym $gym) {
                 $row = $gym->toApi();
                 $row['branches_count'] = $gym->branches_count;
                 $row['members_count'] = $gym->hasMany(Member::class)->count();
 
                 return $row;
-            })->values(),
-        ]);
+            },
+        ));
     }
 
     /**
@@ -219,7 +221,7 @@ class PlatformController extends Controller
     /**
      * Money collected this month and dues still open, for every gym.
      */
-    public function overview()
+    public function overview(Request $request)
     {
         $gyms = Gym::query()->with('plan')->withCount('branches')->orderBy('name')->get();
         $rows = $gyms->map(fn (Gym $gym) => array_merge([
@@ -233,13 +235,25 @@ class PlatformController extends Controller
             'branches' => $gym->branches_count,
             'license_ends_at' => $gym->license_ends_at?->toDateString(),
         ], $this->gymFinance($gym)));
+        $perPage = $this->perPage($request);
+        $total = $rows->count();
+        $last = max(1, (int) ceil($total / $perPage));
+        $page = min($last, max(1, (int) $request->input('page', 1)));
 
         return response()->json(['data' => [
-            'gyms' => $gyms->count(),
+            'gyms' => $total,
             'active_gyms' => $gyms->where('is_active', true)->count(),
             'fees_this_month' => round((float) $rows->sum('fees_this_month'), 2),
             'outstanding' => round((float) $rows->sum('outstanding'), 2),
-            'rows' => $rows->values(),
+            'rows' => $rows->forPage($page, $perPage)->values(),
+            'meta' => [
+                'current_page' => $page,
+                'last_page' => $last,
+                'per_page' => $perPage,
+                'total' => $total,
+                'from' => $total === 0 ? null : (($page - 1) * $perPage) + 1,
+                'to' => $total === 0 ? null : min($total, $page * $perPage),
+            ],
         ]]);
     }
 

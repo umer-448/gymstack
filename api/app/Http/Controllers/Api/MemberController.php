@@ -52,17 +52,12 @@ class MemberController extends Controller
                     ->orWhere('cnic', 'like', $q);
             });
         }
-        $page = $query->latest()->paginate(min(100, (int) $request->input('per_page', 20)));
-        $page->getCollection()->each(fn (Member $member) => $this->access->refreshMember($member));
 
-        return response()->json([
-            'data' => $page->getCollection()->map(fn (Member $member) => $member->toApi())->values(),
-            'meta' => [
-                'current_page' => $page->currentPage(),
-                'last_page' => $page->lastPage(),
-                'total' => $page->total(),
-            ],
-        ]);
+        return response()->json($this->pagePayload($query->latest(), $request, function (Member $member) {
+            $this->access->refreshMember($member);
+
+            return $member->toApi();
+        }));
     }
 
     /**
@@ -210,11 +205,20 @@ class MemberController extends Controller
             'emergency_phone' => ['nullable', 'string'],
             'medical_notes' => ['nullable', 'string'],
             'package_id' => ['nullable', 'integer'],
+            'photo' => ['nullable', 'image', 'max:4096'],
         ]);
         if (isset($data['gender'])) {
             $data['gender'] = $this->gender($data['gender']);
         }
         $member->fill($data);
+        if (! empty($data['package_id'])) {
+            $package = Package::query()->where('gym_id', $member->gym_id)->findOrFail($data['package_id']);
+            $member->package_id = $package->id;
+            $member->monthly_fee = $package->fee;
+        }
+        if ($request->hasFile('photo')) {
+            $member->photo_path = $request->file('photo')->store('members', 'public');
+        }
         $member->save();
         $this->access->refreshMember($member);
         $this->activity->log($request->user(), 'member.updated', 'Updated '.$member->name, 'member', $member->id);

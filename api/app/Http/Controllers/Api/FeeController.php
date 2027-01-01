@@ -33,16 +33,8 @@ class FeeController extends Controller
         if ($request->filled('to')) {
             $query->whereDate('paid_at', '<=', $request->date('to'));
         }
-        $page = $query->latest('paid_at')->paginate(min(100, (int) $request->input('per_page', 20)));
 
-        return response()->json([
-            'data' => $page->getCollection()->map->toApi()->values(),
-            'meta' => [
-                'current_page' => $page->currentPage(),
-                'last_page' => $page->lastPage(),
-                'total' => $page->total(),
-            ],
-        ]);
+        return response()->json($this->pagePayload($query->latest('paid_at'), $request, fn (Fee $fee) => $fee->toApi()));
     }
 
     /**

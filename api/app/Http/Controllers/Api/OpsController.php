@@ -92,9 +92,11 @@ class OpsController extends Controller
 
     public function packages(Request $request)
     {
-        $rows = Package::query()->where('gym_id', $this->gymId($request))->orderBy('name')->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            Package::query()->where('gym_id', $this->gymId($request))->orderBy('name'),
+            $request,
+            fn (Package $row) => $row->toApi(),
+        ));
     }
 
     public function savePackage(Request $request)
@@ -136,9 +138,11 @@ class OpsController extends Controller
 
     public function visitors(Request $request)
     {
-        $rows = Visitor::query()->where('gym_id', $this->gymId($request))->latest('visited_on')->limit(200)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            Visitor::query()->where('gym_id', $this->gymId($request))->latest('visited_on'),
+            $request,
+            fn (Visitor $row) => $row->toApi(),
+        ));
     }
 
     public function saveVisitor(Request $request)
@@ -175,9 +179,11 @@ class OpsController extends Controller
 
     public function enquiries(Request $request)
     {
-        $rows = Enquiry::query()->where('gym_id', $this->gymId($request))->latest()->limit(200)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            Enquiry::query()->where('gym_id', $this->gymId($request))->latest(),
+            $request,
+            fn (Enquiry $row) => $row->toApi(),
+        ));
     }
 
     public function saveEnquiry(Request $request)
@@ -205,9 +211,11 @@ class OpsController extends Controller
 
     public function requests(Request $request)
     {
-        $rows = MemberRequest::query()->with('member')->where('gym_id', $this->gymId($request))->latest()->limit(200)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            MemberRequest::query()->with('member')->where('gym_id', $this->gymId($request))->latest(),
+            $request,
+            fn (MemberRequest $row) => $row->toApi(),
+        ));
     }
 
     public function reviewRequest(Request $request, MemberRequest $memberRequest)
@@ -239,9 +247,11 @@ class OpsController extends Controller
 
     public function services(Request $request)
     {
-        $rows = TrainingService::query()->with('trainers')->where('gym_id', $this->gymId($request))->orderBy('name')->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            TrainingService::query()->with('trainers')->where('gym_id', $this->gymId($request))->orderBy('name'),
+            $request,
+            fn (TrainingService $row) => $row->toApi(),
+        ));
     }
 
     public function saveService(Request $request)
@@ -274,9 +284,11 @@ class OpsController extends Controller
 
     public function sessions(Request $request)
     {
-        $rows = TrainingSession::query()->with(['member', 'trainer', 'service'])->where('gym_id', $this->gymId($request))->latest('scheduled_at')->limit(200)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            TrainingSession::query()->with(['member', 'trainer', 'service'])->where('gym_id', $this->gymId($request))->latest('scheduled_at'),
+            $request,
+            fn (TrainingSession $row) => $row->toApi(),
+        ));
     }
 
     public function saveSession(Request $request)
@@ -304,9 +316,11 @@ class OpsController extends Controller
 
     public function users(Request $request)
     {
-        $rows = User::query()->with('role')->where('gym_id', $this->gymId($request))->orderBy('name')->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            User::query()->with('role')->where('gym_id', $this->gymId($request))->orderBy('name'),
+            $request,
+            fn (User $row) => $row->toApi(),
+        ));
     }
 
     public function saveUser(Request $request)
@@ -361,12 +375,14 @@ class OpsController extends Controller
     {
         $gymId = $this->gymId($request);
         $this->provisioner->rolesFor($request->user()->gym);
-        $rows = Role::query()->with('permissions')->where('gym_id', $gymId)->orderBy('name')->get();
+        $payload = $this->pagePayload(
+            Role::query()->with('permissions')->where('gym_id', $gymId)->orderBy('name'),
+            $request,
+            fn (Role $row) => $row->toApi(),
+        );
+        $payload['catalog'] = PermissionCatalog::all();
 
-        return response()->json([
-            'data' => $rows->map->toApi()->values(),
-            'catalog' => PermissionCatalog::all(),
-        ]);
+        return response()->json($payload);
     }
 
     public function saveRole(Request $request)
@@ -400,9 +416,11 @@ class OpsController extends Controller
 
     public function petty(Request $request)
     {
-        $rows = PettyEntry::query()->with('user')->where('gym_id', $this->gymId($request))->latest('spent_on')->limit(200)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            PettyEntry::query()->with('user')->where('gym_id', $this->gymId($request))->latest('spent_on'),
+            $request,
+            fn (PettyEntry $row) => $row->toApi(),
+        ));
     }
 
     public function savePetty(Request $request)
@@ -437,9 +455,11 @@ class OpsController extends Controller
 
     public function banks(Request $request)
     {
-        $rows = BankAccount::query()->where('gym_id', $this->gymId($request))->orderBy('bank_name')->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            BankAccount::query()->where('gym_id', $this->gymId($request))->orderBy('bank_name'),
+            $request,
+            fn (BankAccount $row) => $row->toApi(),
+        ));
     }
 
     public function saveBank(Request $request)
@@ -468,9 +488,11 @@ class OpsController extends Controller
 
     public function devices(Request $request)
     {
-        $rows = Device::query()->where('gym_id', $this->gymId($request))->orderBy('name')->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            Device::query()->where('gym_id', $this->gymId($request))->orderBy('name'),
+            $request,
+            fn (Device $row) => $row->toApi(),
+        ));
     }
 
     public function saveDevice(Request $request)
@@ -504,9 +526,12 @@ class OpsController extends Controller
         if ($request->filled('on')) {
             $query->whereDate('punched_at', $request->date('on'));
         }
-        $rows = $query->latest('punched_at')->limit(200)->get();
 
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            $query->latest('punched_at'),
+            $request,
+            fn (AttendanceLog $row) => $row->toApi(),
+        ));
     }
 
     public function markAttendance(Request $request)
@@ -601,9 +626,11 @@ class OpsController extends Controller
 
     public function activity(Request $request)
     {
-        $rows = ActivityLog::query()->with('user')->where('gym_id', $this->gymId($request))->latest()->limit(200)->get();
-
-        return response()->json(['data' => $rows->map->toApi()->values()]);
+        return response()->json($this->pagePayload(
+            ActivityLog::query()->with('user')->where('gym_id', $this->gymId($request))->latest(),
+            $request,
+            fn (ActivityLog $row) => $row->toApi(),
+        ));
     }
 
     public function destroyPackage(Request $request, Package $package)

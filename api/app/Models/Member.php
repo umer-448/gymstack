@@ -85,6 +85,9 @@ class Member extends Model
             'address' => $this->address,
             'city' => $this->city,
             'photo_path' => $this->photo_path,
+            'photo_url' => $this->photo_path
+                ? rtrim((string) config('app.url'), '/').'/storage/'.$this->photo_path
+                : null,
             'joining_date' => $this->joining_date?->toDateString(),
             'status' => $this->status,
             'due_date' => $this->due_date?->toDateString(),

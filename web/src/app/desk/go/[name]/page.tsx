@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Modal } from "@/components/Modal";
+import { Pager, PageMeta } from "@/components/Pager";
+import { RowMenu, MenuItem } from "@/components/RowMenu";
 import { askConfirm } from "@/components/ConfirmHost";
 import { API_ORIGIN, api, Row } from "@/lib/api";
 
@@ -79,7 +81,7 @@ function text(value: unknown): string {
   return String(value);
 }
 
-function SimpleTable({ name, rows, onReview, onEdit, onDelete }: { name: string; rows: Row[]; onReview?: (id: number, status: string) => void; onEdit?: (row: Row) => void; onDelete?: (id: number) => void }) {
+function SimpleTable({ name, rows, actions }: { name: string; rows: Row[]; actions?: (row: Row) => MenuItem[] }) {
   const keys = columns[name] || Object.keys(rows[0] || {}).slice(0, 8);
   if (!rows.length) return <p className="muted">No rows yet.</p>;
   return (
@@ -88,21 +90,14 @@ function SimpleTable({ name, rows, onReview, onEdit, onDelete }: { name: string;
         <thead>
           <tr>
             {keys.map((key) => <th key={key}>{key.replaceAll("_", " ")}</th>)}
-            {onReview || onEdit || onDelete ? <th></th> : null}
+            {actions ? <th className="action">Action</th> : null}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.id ?? JSON.stringify(row)}>
               {keys.map((key) => <td key={key}>{text(row[key])}</td>)}
-              {onReview || onEdit || onDelete ? (
-                <td className="row">
-                  {onReview && row.status === "pending" ? <button className="btn" type="button" onClick={() => onReview(row.id, "approved")}>Approve</button> : null}
-                  {onReview && row.status === "pending" ? <button className="btn light" type="button" onClick={() => onReview(row.id, "rejected")}>Reject</button> : null}
-                  {onEdit ? <button className="btn light" type="button" onClick={() => onEdit(row)}>Edit</button> : null}
-                  {onDelete ? <button className="btn danger" type="button" onClick={() => onDelete(row.id)}>Delete</button> : null}
-                </td>
-              ) : null}
+              {actions ? <td className="action"><RowMenu items={actions(row)} /></td> : null}
             </tr>
           ))}
         </tbody>
@@ -111,9 +106,18 @@ function SimpleTable({ name, rows, onReview, onEdit, onDelete }: { name: string;
   );
 }
 
+function listPath(path: string, page: number) {
+  const [base, query = ""] = path.split("?");
+  const params = new URLSearchParams(query);
+  params.set("page", String(page));
+  params.set("per_page", "15");
+  return `${base}?${params.toString()}`;
+}
+
 async function optional(path: string): Promise<Row[]> {
   try {
-    const json = await api(path);
+    const join = path.includes("?") ? "&" : "?";
+    const json = await api(`${path}${join}per_page=100`);
     return json.data || [];
   } catch {
     return [];
@@ -131,6 +135,14 @@ export default function SectionPage() {
   const [tick, setTick] = useState(0);
   const [draft, setDraft] = useState<Row | null>(null);
   const [adding, setAdding] = useState(false);
+  const [page, setPage] = useState(1);
+  const [meta, setMeta] = useState<PageMeta | null>(null);
+  const [trackedName, setTrackedName] = useState(name);
+  if (trackedName !== name) {
+    setTrackedName(name);
+    setPage(1);
+    setMeta(null);
+  }
 
   useEffect(() => {
     setError("");
@@ -145,17 +157,18 @@ export default function SectionPage() {
     let cancelled = false;
     (async () => {
       try {
-        const loaded = await loadSection(name);
+        const loaded = await loadSection(name, page);
         if (!cancelled) {
           setRows(loaded.rows);
           setExtra(loaded.extra);
+          setMeta(loaded.meta);
         }
       } catch (caught) {
         if (!cancelled) setError(caught instanceof Error ? caught.message : "Could not load this section");
       }
     })();
     return () => { cancelled = true; };
-  }, [name, tick]);
+  }, [name, tick, page]);
 
   function reload() {
     setTick((value) => value + 1);
@@ -236,8 +249,18 @@ export default function SectionPage() {
               <p className="muted">{extra?.branches?.[0]?.name || "No branch yet"} · Visitor fee {extra?.branches?.[0]?.visitor_fee ?? "—"}</p>
             </div>
           ) : (
-            <SimpleTable name={name} rows={rows} onReview={name === "requests" ? review : undefined} onEdit={editPaths.has(name) ? (row) => { setAdding(false); setDraft(row); } : undefined} onDelete={deletePaths[name] ? remove : undefined} />
+            <SimpleTable name={name} rows={rows} actions={hasRowActions(name) ? (row) => {
+              const items: MenuItem[] = [];
+              if (name === "requests" && row.status === "pending") {
+                items.push({ label: "Approve", onClick: () => review(row.id, "approved") });
+                items.push({ label: "Reject", onClick: () => review(row.id, "rejected") });
+              }
+              if (editPaths.has(name)) items.push({ label: "Edit", onClick: () => { setAdding(false); setDraft(row); } });
+              if (deletePaths[name]) items.push({ label: "Delete", onClick: () => remove(row.id), danger: true });
+              return items;
+            } : undefined} />
           )}
+          {name !== "settings" ? <Pager meta={meta} onPage={setPage} /> : null}
         </section>
         {name === "reports" || name === "import" ? (
           <SectionForm name={name} extra={extra} draft={draft} clearDraft={closeForm} onSubmit={onSubmit} send={send} setReportData={setReportData} setError={setError} setMessage={setMessage} />
@@ -251,43 +274,47 @@ export default function SectionPage() {
   );
 }
 
-async function loadSection(name: string): Promise<{ rows: Row[]; extra: Row | null }> {
+function hasRowActions(name: string) {
+  return name === "requests" || editPaths.has(name) || Boolean(deletePaths[name]);
+}
+
+async function loadSection(name: string, page: number): Promise<{ rows: Row[]; extra: Row | null; meta: PageMeta | null }> {
   if (name === "settings") {
     const json = await api("/settings");
-    return { rows: [], extra: json.data };
+    return { rows: [], extra: json.data, meta: null };
   }
   if (name === "roles") {
-    const json = await api("/roles");
-    return { rows: json.data, extra: { catalog: json.catalog } };
+    const json = await api(listPath("/roles", page));
+    return { rows: json.data, extra: { catalog: json.catalog }, meta: json.meta };
   }
-  if (name === "reports") return { rows: [], extra: null };
+  if (name === "reports") return { rows: [], extra: null, meta: null };
   if (name === "fees") {
-    const [fees, members] = await Promise.all([api("/fees"), optional("/members")]);
-    return { rows: fees.data, extra: { members } };
+    const [fees, members] = await Promise.all([api(listPath("/fees", page)), optional("/members")]);
+    return { rows: fees.data, extra: { members }, meta: fees.meta };
   }
   if (name === "attendance") {
-    const [logs, members] = await Promise.all([api("/attendance"), optional("/members")]);
-    return { rows: logs.data, extra: { members } };
+    const [logs, members] = await Promise.all([api(listPath("/attendance", page)), optional("/members")]);
+    return { rows: logs.data, extra: { members }, meta: logs.meta };
   }
   if (name === "sessions") {
     const [sessions, members, users, services] = await Promise.all([
-      api("/sessions"),
+      api(listPath("/sessions", page)),
       optional("/members"),
       optional("/users"),
       optional("/services"),
     ]);
-    return { rows: sessions.data, extra: { members, users, services } };
+    return { rows: sessions.data, extra: { members, users, services }, meta: sessions.meta };
   }
   if (name === "users" || name === "petty") {
     const [primary, roles, users] = await Promise.all([
-      api(name === "users" ? "/users" : "/petty"),
+      api(listPath(name === "users" ? "/users" : "/petty", page)),
       name === "users" ? optional("/roles") : Promise.resolve([]),
       name === "petty" ? optional("/users") : Promise.resolve([]),
     ]);
-    return { rows: primary.data, extra: { roles, users } };
+    return { rows: primary.data, extra: { roles, users }, meta: primary.meta };
   }
-  const json = await api(`/${name === "import" ? "imports" : name}`);
-  return { rows: json.data || [], extra: null };
+  const json = await api(listPath(`/${name === "import" ? "imports" : name}`, page));
+  return { rows: json.data || [], extra: null, meta: json.meta || null };
 }
 
 function SectionForm({
@@ -525,8 +552,13 @@ function SectionForm({
           phone: form.get("phone"),
           role_id: Number(form.get("role_id")),
           staff_type: form.get("staff_type"),
+          card_no: form.get("card_no") || null,
+          is_active: form.get("is_active") === "on",
         });
         if (form.get("password")) body.password = form.get("password");
+        if (form.get("salary") !== "") body.salary = Number(form.get("salary"));
+        if (form.get("gym_share_percent") !== "") body.gym_share_percent = Number(form.get("gym_share_percent"));
+        if (form.get("trainer_share_percent") !== "") body.trainer_share_percent = Number(form.get("trainer_share_percent"));
         return onSubmit(event, "/users", body);
       }}>
         {title("New staff", "Edit staff")}
@@ -534,6 +566,11 @@ function SectionForm({
         <label>Email<input name="email" type="email" required defaultValue={draft?.email || ""} /></label>
         <label>Phone<input name="phone" defaultValue={draft?.phone || ""} /></label>
         <label>Password<input name="password" type="password" minLength={8} required={!draft} /></label>
+        <label>Card / RFID<input name="card_no" defaultValue={draft?.card_no || ""} /></label>
+        <label>Salary<input name="salary" type="number" min={0} defaultValue={draft?.salary ?? ""} /></label>
+        <label>Gym share %<input name="gym_share_percent" type="number" min={0} max={100} defaultValue={draft?.gym_share_percent ?? ""} /></label>
+        <label>Trainer share %<input name="trainer_share_percent" type="number" min={0} max={100} defaultValue={draft?.trainer_share_percent ?? ""} /></label>
+        <label className="check"><input name="is_active" type="checkbox" defaultChecked={draft ? draft.is_active !== false : true} /> Active</label>
         <label>Role
           <select name="role_id" required defaultValue={draft?.role?.id || ""}>{(extra?.roles || []).map((role: Row) => <option key={role.id} value={role.id}>{role.name}</option>)}</select>
         </label>

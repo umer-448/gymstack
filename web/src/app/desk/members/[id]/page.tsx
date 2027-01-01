@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { Modal } from "@/components/Modal";
+import { RowMenu } from "@/components/RowMenu";
 import { askConfirm } from "@/components/ConfirmHost";
 import { api, Row } from "@/lib/api";
 
@@ -12,6 +13,7 @@ export default function MemberDetailPage() {
   const [member, setMember] = useState<Row | null>(null);
   const [editing, setEditing] = useState(false);
   const [collecting, setCollecting] = useState(false);
+  const [packages, setPackages] = useState<Row[]>([]);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -21,6 +23,7 @@ export default function MemberDetailPage() {
 
   useEffect(() => {
     load().catch((caught) => setError(caught.message));
+    api("/packages?per_page=100").then((json) => setPackages(json.data)).catch(() => undefined);
   }, [load]);
 
   async function action(path: string, body?: Row) {
@@ -65,6 +68,7 @@ export default function MemberDetailPage() {
         <div>
           <p className="muted">{member.membership_no}</p>
           <h1>{member.name}</h1>
+          {member.photo_url ? <img className="logo" src={member.photo_url} alt="" /> : null}
         </div>
         <div className="row">
           <span className={member.is_locked ? "pill bad" : "pill good"}>{member.is_locked ? "Door locked" : "Door open"}</span>
@@ -82,10 +86,26 @@ export default function MemberDetailPage() {
           {member.whatsapp_fee_url ? <p><a href={member.whatsapp_fee_url} target="_blank">Send fee reminder on WhatsApp</a></p> : null}
           <h2>Fees</h2>
           <table>
-            <thead><tr><th>Receipt</th><th>Kind</th><th>Amount</th><th>Mode</th></tr></thead>
+            <thead><tr><th>Receipt</th><th>Kind</th><th>Amount</th><th>Mode</th><th className="action">Action</th></tr></thead>
             <tbody>
               {(member.fees || []).map((fee: Row) => (
-                <tr key={fee.id}><td>{fee.receipt_no}</td><td>{fee.kind}</td><td>{fee.net_amount}</td><td>{fee.payment_mode}</td></tr>
+                <tr key={fee.id}>
+                  <td>{fee.receipt_no}</td>
+                  <td>{fee.kind}</td>
+                  <td>{fee.net_amount}</td>
+                  <td>{fee.payment_mode}</td>
+                  <td className="action">
+                    <RowMenu items={[{ label: "Delete", danger: true, onClick: async () => {
+                      if (!(await askConfirm(`Delete receipt ${fee.receipt_no}? The due date stays as it is.`))) return;
+                      try {
+                        await api(`/fees/${fee.id}`, { method: "DELETE" });
+                        await load();
+                      } catch (caught) {
+                        setError(caught instanceof Error ? caught.message : "Could not delete the fee");
+                      }
+                    } }]} />
+                  </td>
+                </tr>
               ))}
             </tbody>
           </table>
@@ -134,15 +154,17 @@ export default function MemberDetailPage() {
           const form = new FormData(event.currentTarget);
           setError("");
           try {
-            await api(`/members/${member.id}`, {
-              method: "PATCH",
-              body: JSON.stringify({
-                name: form.get("name"),
-                phone: form.get("phone"),
-                gender: form.get("gender"),
-                notes: form.get("notes"),
-              }),
-            });
+            const body = new FormData();
+            body.set("name", String(form.get("name") || ""));
+            body.set("phone", String(form.get("phone") || ""));
+            body.set("gender", String(form.get("gender") || ""));
+            body.set("notes", String(form.get("notes") || ""));
+            body.set("card_no", String(form.get("card_no") || ""));
+            if (form.get("due_date")) body.set("due_date", String(form.get("due_date")));
+            if (form.get("package_id")) body.set("package_id", String(form.get("package_id")));
+            const photo = form.get("photo");
+            if (photo instanceof File && photo.size > 0) body.set("photo", photo);
+            await api(`/members/${member.id}`, { method: "POST", body });
             setEditing(false);
             await load();
           } catch (caught) {
@@ -158,6 +180,15 @@ export default function MemberDetailPage() {
               <option value="other">Other</option>
             </select>
           </label>
+          <label>Package
+            <select name="package_id" defaultValue={member.package?.id || ""}>
+              <option value="">Keep current</option>
+              {packages.map((item) => <option key={item.id} value={item.id}>{item.name} · Rs {item.fee}</option>)}
+            </select>
+          </label>
+          <label>Card / RFID<input name="card_no" defaultValue={member.card_no || ""} /></label>
+          <label>Next due date<input name="due_date" type="date" defaultValue={member.due_date || ""} /></label>
+          <label>Photo<input name="photo" type="file" accept="image/*" /></label>
           <label>Notes<textarea name="notes" defaultValue={member.notes || ""} /></label>
           <button className="btn">Save member</button>
         </form>

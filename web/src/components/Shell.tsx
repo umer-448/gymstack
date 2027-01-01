@@ -18,7 +18,7 @@ const deskGroups: { label: string; items: Item[] }[] = [
 ];
 
 const platformGroups: { label: string; items: Item[] }[] = [
-  { label: "Platform", items: [["Gyms", "/platform"], ["Profile", "/account"]] },
+  { label: "Platform", items: [["Gyms", "/platform"], ["Payment plans", "/platform/plans"], ["Profile", "/account"]] },
 ];
 
 function matches(href: string, pathname: string) {
@@ -88,7 +88,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {group.items.length > 1 ? (
                   <button className="nav-label" type="button" onClick={() => setOpened((value) => ({ ...value, [group.label]: !shown }))}>
                     <span>{group.label}</span>
-                    <span className={shown ? "chevron open" : "chevron"} aria-hidden="true" />
+                    <span className={shown ? "chevron open" : "chevron"} aria-hidden="true">
+                      <svg viewBox="0 0 20 20" width="16" height="16" focusable="false">
+                        <path d="M5 7.5 L10 12.5 L15 7.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    </span>
                   </button>
                 ) : null}
                 {shown ? (
