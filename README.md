@@ -2,11 +2,13 @@
 
 Multi-gym desk. A platform owner opens gyms. Each gym runs members, packages, fees, visitors, trainers, and the door from one portal.
 
+The full handoff for a new session or another AI tool is [AGENTS.md](AGENTS.md). Read that before changing code.
+
 - API: Laravel, `api/`, http://127.0.0.1:8088
 - Desk: Next.js, `web/`, http://127.0.0.1:3010
 - Swagger: http://127.0.0.1:8088/swagger
 - OpenAPI JSON: http://127.0.0.1:8088/docs/api.json
-- Database: SQLite for local use. Every table is a migration.
+- Database: MySQL database `gymstack` on `127.0.0.1`. The password stays in `api/.env` only. Tests use sqlite memory. Every table is a migration.
 
 No payment gateway, no paid SMS, and no paid WhatsApp API. Fee reminders are `wa.me` links. Members pay cash, bank, card, wallet, or by uploading transfer proof.
 
@@ -17,17 +19,21 @@ cd api
 composer install
 cp .env.example .env   # skip if .env already exists
 php artisan key:generate
-touch database/database.sqlite
-php artisan migrate:fresh --seed
+php artisan migrate --seed
 php artisan storage:link
 php artisan serve --host=127.0.0.1 --port=8088
 ```
+
+`migrate:fresh` wipes the MySQL database. Use it only when a clean demo is intended.
+
+The desk on port 3010 is a production build. Node 22 is required. Node 24 and 26 crash `next build`.
 
 ```bash
 cd web
 npm install
 # .env.local: NEXT_PUBLIC_API_URL=http://127.0.0.1:8088
-npm run dev -- --hostname 127.0.0.1 --port 3010
+export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"; nvm use 22
+npx next build && npx next start -H 127.0.0.1 -p 3010
 ```
 
 Tests:
